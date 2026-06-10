@@ -16,12 +16,8 @@ export interface FailedMediaAttachment {
   error: string;
 }
 
-export interface UntrustedStructuredContextEntry {
-  label: string;
-  source?: string;
-  type?: string;
-  payload: unknown;
-}
+export type { UntrustedStructuredContextEntry } from "./untrusted-context.js";
+import type { UntrustedStructuredContextEntry } from "./untrusted-context.js";
 
 export function toFailedMediaAttachment(
   err: unknown,

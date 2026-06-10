@@ -15,6 +15,7 @@ import {
   type ResolvedNip17Account,
 } from "./types.js";
 import { prepareNonTextInboundMedia } from "./inbound-media-context.js";
+import { buildReplyParentStructuredContext } from "./inbound-parent-context.js";
 import {
   createReactionFirer,
   createReplyReactionHooks,
@@ -217,7 +218,7 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
         privateKey: account.privateKey,
         relays: account.relays,
         discoveryRelays: account.config.discoveryRelays,
-        onMessage: async (senderPubkey, text, replyFn, media, failedMedia, messageKind, reactFn) => {
+        onMessage: async (senderPubkey, text, replyFn, media, failedMedia, messageKind, reactFn, parentContext) => {
           const hasMedia = media && media.length > 0;
           const hasFailedMedia = failedMedia && failedMedia.length > 0;
           const mediaDesc = hasMedia ? ` with ${media.length} media attachment(s)` : "";
@@ -317,6 +318,11 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
             }
           }
 
+          const parentStructuredContext = buildReplyParentStructuredContext(parentContext);
+          const mergedStructuredContext = [
+            ...(parentStructuredContext ?? []),
+            ...(untrustedStructuredContext ?? []),
+          ];
           const ctxPayload = runtime.channel.reply.finalizeInboundContext({
             Body: enhancedBody,
             RawBody: text,
@@ -333,7 +339,8 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
             OriginatingChannel: "nostr-nip17",
             MediaPaths: mediaPaths.length > 0 ? mediaPaths : undefined,
             MediaTypes: mediaTypes.length > 0 ? mediaTypes : undefined,
-            UntrustedStructuredContext: untrustedStructuredContext,
+            UntrustedStructuredContext:
+              mergedStructuredContext.length > 0 ? mergedStructuredContext : undefined,
           });
 
           // Build reply prefix options

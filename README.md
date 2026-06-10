@@ -218,6 +218,10 @@ Minimal install checklist:
 - **open** — anyone can message (use with caution)
 - **disabled** — no inbound messages
 
+## Agent workspace setup
+
+If your agent keeps explaining Nostr sender pubkeys or "untrusted metadata" on every DM, add the guidance in [docs/technical/agent-context.md](docs/technical/agent-context.md) to your OpenClaw workspace `AGENTS.md`.
+
 ## Troubleshooting delivery
 
 If the agent replies in the session but nothing appears in your Nostr client, see [docs/technical/delivery.md](docs/technical/delivery.md) for how publish failures are logged and when a failure notice DM is sent.

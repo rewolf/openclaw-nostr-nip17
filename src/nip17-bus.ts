@@ -33,6 +33,13 @@ import {
 } from "./kind15-handler.js";
 import { createInboundReplyFn, toError } from "./reply-delivery.js";
 import { assertPublishSucceeded, type PublishAttemptResult } from "./publish-results.js";
+import { createRumorCache } from "./rumor-cache.js";
+import {
+  eventToRumorRecord,
+  parseParentEventId,
+  resolveParentRumor,
+  type ParentContext,
+} from "./inbound-parent-context.js";
 
 export const DEFAULT_RELAYS = ["wss://relay.damus.io", "wss://nos.lol"];
 
@@ -49,6 +56,7 @@ const STATE_PERSIST_DEBOUNCE_MS = 5000;
 // ============================================================================
 
 export type { DecryptedMedia, FailedMediaAttachment } from "./inbound-media-context.js";
+export type { ParentContext } from "./inbound-parent-context.js";
 
 export interface Nip17BusOptions {
   privateKey: string;
@@ -76,6 +84,7 @@ export interface Nip17BusOptions {
     failedMedia: FailedMediaAttachment[] | undefined,
     messageKind: 14 | 15 | undefined,
     react: (emoji: string) => Promise<void>,
+    parentContext?: ParentContext,
   ) => Promise<void>;
   onError?: (error: Error, context: string) => void;
   onConnect?: (relay: string) => void;
@@ -272,6 +281,8 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
   } as any);
   const accountId = options.accountId ?? pk.slice(0, 16);
   const gatewayStartedAt = Math.floor(Date.now() / 1000);
+  const rumorCache = createRumorCache();
+  await rumorCache.load(accountId);
 
   // State persistence
   const state = await readNostrBusState({ accountId });
@@ -345,6 +356,8 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
       // Handle kind 14 (chat messages) and kind 15 (file attachments)
       if (rumor.kind !== 14 && rumor.kind !== 15) return;
 
+      rumorCache.put(eventToRumorRecord(rumor));
+
       // Dedupe by rumor ID (same rumor arrives in different gift wraps from each relay).
       const rumorId = rumor.id ? `rumor:${rumor.id}` : `rumor:${rumor.pubkey}:${rumor.created_at}:${rumor.content?.slice(0, 32)}`;
       if (globalDedup(rumorId)) return;
@@ -362,7 +375,17 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
 
       const replyFn = createInboundReplyFn({
         sendDm: (text) =>
-          sendNip17Dm(pool, sk, senderPubkey, text, relays, trustedRelays, discoveryRelaysOption, onError),
+          sendNip17Dm(
+            pool,
+            sk,
+            senderPubkey,
+            text,
+            relays,
+            trustedRelays,
+            discoveryRelaysOption,
+            rumorCache,
+            onError,
+          ),
         onError,
         errorContext: `reply to ${senderPubkey}`,
       });
@@ -371,7 +394,18 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
       // wrapped to prevent unhandled rejections
       const reactFn = async (emoji: string): Promise<void> => {
         try {
-          await sendNip17Reaction(pool, sk, senderPubkey, rumor.id, emoji, relays, trustedRelays, discoveryRelaysOption, onError);
+          await sendNip17Reaction(
+            pool,
+            sk,
+            senderPubkey,
+            rumor.id,
+            emoji,
+            relays,
+            trustedRelays,
+            discoveryRelaysOption,
+            rumorCache,
+            onError,
+          );
         } catch (err) {
           onError?.(err as Error, `react ${emoji} to ${senderPubkey}`);
         }
@@ -411,7 +445,31 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
         }
       }
 
-      await onMessage(senderPubkey, text, replyFn, decryptedMedia, failedMedia, messageKind, reactFn);
+      const parentId = parseParentEventId(rumor.tags);
+      const parentContext = parentId
+        ? await resolveParentRumor({
+            parentId,
+            cache: rumorCache,
+            pool,
+            sk,
+            pk,
+            relays,
+            discoveryRelays: discoveryRelaysOption,
+            startupLookbackSec: STARTUP_LOOKBACK_SEC,
+            onError,
+          })
+        : undefined;
+
+      await onMessage(
+        senderPubkey,
+        text,
+        replyFn,
+        decryptedMedia,
+        failedMedia,
+        messageKind,
+        reactFn,
+        parentContext,
+      );
       lastRumorAt = Math.max(lastRumorAt, rumor.created_at);
       scheduleStatePersist(event.created_at, event.id);
     } catch (err) {
@@ -496,11 +554,32 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
   scheduleRefresh();
 
   const sendDm = async (toPubkey: string, text: string): Promise<void> => {
-    await sendNip17Dm(pool, sk, toPubkey, text, relays, trustedRelays, discoveryRelaysOption, onError);
+    await sendNip17Dm(
+      pool,
+      sk,
+      toPubkey,
+      text,
+      relays,
+      trustedRelays,
+      discoveryRelaysOption,
+      rumorCache,
+      onError,
+    );
   };
 
   const sendReaction = async (toPubkey: string, rumorId: string, emoji: string): Promise<void> => {
-    await sendNip17Reaction(pool, sk, toPubkey, rumorId, emoji, relays, trustedRelays, discoveryRelaysOption, onError);
+    await sendNip17Reaction(
+      pool,
+      sk,
+      toPubkey,
+      rumorId,
+      emoji,
+      relays,
+      trustedRelays,
+      discoveryRelaysOption,
+      rumorCache,
+      onError,
+    );
   };
 
   return {
@@ -510,6 +589,7 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
       if (refreshTimer) clearTimeout(refreshTimer);
       activeSub.close();
       persistStateNow();
+      rumorCache.flush().catch((err) => onError?.(err as Error, "flush rumor cache"));
     },
     publicKey: pk,
     sendDm,
@@ -529,6 +609,7 @@ async function publishWrappedRumor(
   relays: string[],
   trustedRelays: Set<string>,
   discoveryRelaysOption: string[] | undefined,
+  rumorCache: ReturnType<typeof createRumorCache>,
   onError?: (error: Error, context: string) => void,
 ): Promise<void> {
   const pk = getPublicKey(sk);
@@ -570,6 +651,7 @@ async function publishWrappedRumor(
   // Manual NIP-59: rumor → seal → wrap
   // createWrap already signs with an ephemeral key — do NOT re-sign with sk
   const rumor = createRumor(event, sk);
+  rumorCache.put(eventToRumorRecord(rumor));
   const sealRecipient = createSeal(rumor, sk, toPubkey);
   const wrapForRecipient = createWrap(sealRecipient, toPubkey);
 
@@ -636,6 +718,7 @@ async function sendNip17Dm(
   relays: string[],
   trustedRelays: Set<string>,
   discoveryRelaysOption: string[] | undefined,
+  rumorCache: ReturnType<typeof createRumorCache>,
   onError?: (error: Error, context: string) => void,
 ): Promise<void> {
   await publishWrappedRumor(
@@ -646,6 +729,7 @@ async function sendNip17Dm(
     relays,
     trustedRelays,
     discoveryRelaysOption,
+    rumorCache,
     onError,
   );
 }
@@ -661,6 +745,7 @@ async function sendNip17Reaction(
   relays: string[],
   trustedRelays: Set<string>,
   discoveryRelaysOption: string[] | undefined,
+  rumorCache: ReturnType<typeof createRumorCache>,
   onError?: (error: Error, context: string) => void,
 ): Promise<void> {
   await publishWrappedRumor(
@@ -675,6 +760,7 @@ async function sendNip17Reaction(
     relays,
     trustedRelays,
     discoveryRelaysOption,
+    rumorCache,
     onError,
   );
 }
