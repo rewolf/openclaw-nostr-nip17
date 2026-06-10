@@ -14,6 +14,10 @@ import {
   resolveNip17Account,
   type ResolvedNip17Account,
 } from "./types.js";
+import {
+  buildOutboundKind14ImetaAttachment,
+  UnsupportedOutboundMediaError,
+} from "./outbound-media.js";
 import { prepareNonTextInboundMedia } from "./inbound-media-context.js";
 import { buildReplyParentStructuredContext } from "./inbound-parent-context.js";
 import {
@@ -157,15 +161,33 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
         messageId: `nostr-nip17-${Date.now()}`,
       };
     },
-    sendMedia: async ({ to, text, accountId }) => {
-      // Nostr NIP-17 doesn't support media attachments natively;
-      // send caption/text only as a fallback
+    sendMedia: async ({ to, text, mediaUrl, accountId }) => {
+      const core = getNip17Runtime();
       const aid = accountId ?? DEFAULT_ACCOUNT_ID;
+      const account = resolveNip17Account({ cfg: core.config.loadConfig(), accountId: aid });
+      const localMediaGuidance = account.config.outboundMedia?.localMediaGuidance;
       const bus = await ensureActiveBus(aid);
       const normalizedTo = normalizePubkey(to);
-      if (text?.trim()) {
+
+      if (!mediaUrl?.trim()) {
+        if (!text?.trim()) {
+          throw new UnsupportedOutboundMediaError(
+            "nostr-nip17 sendMedia requires a public http(s) media URL or caption text.",
+            localMediaGuidance,
+          );
+        }
         await bus.sendDm(normalizedTo, text);
+        return {
+          channel: "nostr-nip17" as const,
+          to: normalizedTo,
+          messageId: `nostr-nip17-${Date.now()}`,
+        };
       }
+
+      const imetaAttachment = buildOutboundKind14ImetaAttachment(mediaUrl, localMediaGuidance);
+      await bus.sendDm(normalizedTo, text ?? "", {
+        imetaAttachments: [imetaAttachment],
+      });
       return {
         channel: "nostr-nip17" as const,
         to: normalizedTo,

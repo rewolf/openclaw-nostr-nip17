@@ -37,6 +37,19 @@ describe("Nip17ConfigSchema reactionToggle", () => {
     }
   });
 
+  it("accepts outboundMedia.localMediaGuidance", () => {
+    const result = Nip17ConfigSchema.safeParse({
+      privateKey: "nsec1test",
+      outboundMedia: {
+        localMediaGuidance: "Upload via your skill first, then send the HTTPS URL as media.",
+      },
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.outboundMedia?.localMediaGuidance).toContain("HTTPS URL");
+    }
+  });
+
   it("rejects non-boolean reactionToggle values", () => {
     const result = Nip17ConfigSchema.safeParse({
       privateKey: "nsec1test",

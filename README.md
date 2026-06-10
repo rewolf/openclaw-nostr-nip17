@@ -12,6 +12,7 @@ Private DMs for [OpenClaw](https://github.com/openclaw/openclaw) via [Nostr](htt
 - **Auto-reconnect** — stays connected to relays via long-lived subscriptions
 - **Inbound media failure reporting** — failed attachments are passed to the agent as untrusted structured metadata (`UntrustedStructuredContext`), not mixed into the message body
 - **Kind 14 inbound media** — `imeta` attachments support public HTTPS URLs (NIP-92) and NIP-44 encrypted blobs; kind 15 remains AES-GCM encrypted files
+- **Kind 14 outbound media** — public `http(s)` URLs are sent as kind-14 `imeta` tags; local paths and inline buffers are rejected with optional agent guidance (`outboundMedia.localMediaGuidance`)
 
 ## Install
 
@@ -157,6 +158,7 @@ Each agent npub should have their DM relay list published (kind 10050), it also 
 | `name` | string | — | account | Display name for the account |
 | `enabled` | boolean | `true` | account | Enable or disable that account |
 | `reactionToggle` | object | all enabled | top-level or account | Per-reaction on/off for status emoji (NIP-25) sent while processing DMs |
+| `outboundMedia.localMediaGuidance` | string | — | top-level or account | Message shown to the agent when outbound media is not a public `http(s)` URL (local path, buffer, etc.) |
 | `accounts` | object | — | top-level | Named account overrides keyed by account id |
 
 `reactionToggle` keys (omit or set `true` to enable; set `false` to disable):
@@ -203,6 +205,21 @@ Account-level keys deep-merge with top-level settings. Example — receipt and c
 }
 ```
 
+Outbound media example (public URL only; local files are rejected):
+
+```json
+{
+  "channels": {
+    "nostr-nip17": {
+      "privateKey": "nsec1...",
+      "outboundMedia": {
+        "localMediaGuidance": "Nostr DMs only support public HTTPS URLs as attachments. Do not share confidential files. Upload non-sensitive files with your share-file-non-privately skill, then send the returned URL in message(media=...)."
+      }
+    }
+  }
+}
+```
+
 Minimal install checklist:
 
 1. Install and link the plugin.
@@ -225,6 +242,8 @@ If your agent keeps explaining Nostr sender pubkeys or "untrusted metadata" on e
 ## Troubleshooting delivery
 
 If the agent replies in the session but nothing appears in your Nostr client, see [docs/technical/delivery.md](docs/technical/delivery.md) for how publish failures are logged and when a failure notice DM is sent.
+
+For outbound attachments (public URL `imeta` vs local file rejection), see [docs/technical/outbound-media.md](docs/technical/outbound-media.md).
 
 ## Requirements
 

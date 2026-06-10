@@ -23,7 +23,7 @@ import {
 } from "./discovery-relays.js";
 import type { DecryptedMedia, FailedMediaAttachment } from "./inbound-media-context.js";
 import { processKind14ImetaAttachments, processKind15FileAttachment } from "./inbound-media-processing.js";
-import { parseKind14ImetaTags } from "./kind14-imeta-tags.js";
+import { parseKind14ImetaTags, buildKind14ImetaTags, type Kind14ImetaAttachment } from "./kind14-imeta-tags.js";
 import { fetchKind14ImetaMedia } from "./kind14-imeta-media.js";
 import { deriveConversationKey } from "./media-handler.js";
 import {
@@ -92,10 +92,14 @@ export interface Nip17BusOptions {
   onEose?: (relay: string) => void;
 }
 
+export interface Nip17SendDmOptions {
+  imetaAttachments?: readonly Kind14ImetaAttachment[];
+}
+
 export interface Nip17BusHandle {
   close: () => void;
   publicKey: string;
-  sendDm: (toPubkey: string, text: string) => Promise<void>;
+  sendDm: (toPubkey: string, text: string, options?: Nip17SendDmOptions) => Promise<void>;
   sendReaction: (toPubkey: string, rumorId: string, emoji: string) => Promise<void>;
 }
 
@@ -553,7 +557,11 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
   }
   scheduleRefresh();
 
-  const sendDm = async (toPubkey: string, text: string): Promise<void> => {
+  const sendDm = async (
+    toPubkey: string,
+    text: string,
+    options?: Nip17SendDmOptions,
+  ): Promise<void> => {
     await sendNip17Dm(
       pool,
       sk,
@@ -564,6 +572,7 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
       discoveryRelaysOption,
       rumorCache,
       onError,
+      options?.imetaAttachments,
     );
   };
 
@@ -720,12 +729,14 @@ async function sendNip17Dm(
   discoveryRelaysOption: string[] | undefined,
   rumorCache: ReturnType<typeof createRumorCache>,
   onError?: (error: Error, context: string) => void,
+  imetaAttachments?: readonly Kind14ImetaAttachment[],
 ): Promise<void> {
+  const tags: string[][] = [["p", toPubkey], ...buildKind14ImetaTags(imetaAttachments ?? [])];
   await publishWrappedRumor(
     pool,
     sk,
     toPubkey,
-    { kind: 14, content: text, tags: [["p", toPubkey]] },
+    { kind: 14, content: text, tags },
     relays,
     trustedRelays,
     discoveryRelaysOption,

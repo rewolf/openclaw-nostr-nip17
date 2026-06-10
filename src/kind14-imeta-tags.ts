@@ -49,3 +49,28 @@ export function parseKind14ImetaTags(tags: string[][]): Kind14ImetaAttachment[] 
 
   return attachments;
 }
+
+/** Build a single NIP-92 imeta tag for kind-14 outbound media. */
+export function buildKind14ImetaTag(attachment: Kind14ImetaAttachment): string[] {
+  const parts = [`url ${attachment.url.trim()}`];
+  if (attachment.mimeType?.trim()) {
+    parts.push(`m ${attachment.mimeType.trim()}`);
+  }
+  if (attachment.blurhash?.trim()) {
+    parts.push(`blurhash ${attachment.blurhash.trim()}`);
+  }
+  if (attachment.size !== undefined && Number.isFinite(attachment.size)) {
+    parts.push(`size ${attachment.size}`);
+  }
+  if (attachment.dimensions) {
+    parts.push(`dim ${attachment.dimensions.width}x${attachment.dimensions.height}`);
+  }
+  if (attachment.sha256?.trim()) {
+    parts.push(`x ${attachment.sha256.trim().toLowerCase()}`);
+  }
+  return ["imeta", ...parts];
+}
+
+export function buildKind14ImetaTags(attachments: readonly Kind14ImetaAttachment[]): string[][] {
+  return attachments.map((attachment) => buildKind14ImetaTag(attachment));
+}
