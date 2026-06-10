@@ -74,6 +74,13 @@
             },
             "additionalProperties": false
           },
+          "outboundMedia": {
+            "type": "object",
+            "properties": {
+              "localMediaGuidance": { "type": "string" }
+            },
+            "additionalProperties": false
+          },
           "accounts": {
             "type": "object",
             "propertyNames": {
@@ -141,6 +148,13 @@
                     "onToolStart": { "type": "boolean" },
                     "onPlanUpdate": { "type": "boolean" },
                     "onCompactionStart": { "type": "boolean" }
+                  },
+                  "additionalProperties": false
+                },
+                "outboundMedia": {
+                  "type": "object",
+                  "properties": {
+                    "localMediaGuidance": { "type": "string" }
                   },
                   "additionalProperties": false
                 }

@@ -62,6 +62,7 @@ function mergeAccountConfig(base: Nip17Config, accountOverride: Nip17AccountConf
     discoveryRelays: accountOverride.discoveryRelays ?? base.discoveryRelays,
     allowFrom: accountOverride.allowFrom ?? base.allowFrom,
     reactionToggle: mergeReactionToggle(base.reactionToggle, accountOverride.reactionToggle),
+    outboundMedia: accountOverride.outboundMedia ?? base.outboundMedia,
   };
 }
 
@@ -107,6 +108,7 @@ export function resolveNip17Account(opts: {
       dmPolicy: merged.dmPolicy,
       allowFrom: merged.allowFrom,
       reactionToggle: merged.reactionToggle,
+      outboundMedia: merged.outboundMedia,
     },
   };
 }
