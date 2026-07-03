@@ -13,6 +13,7 @@ Private DMs for [OpenClaw](https://github.com/openclaw/openclaw) via [Nostr](htt
 - **Inbound media failure reporting** — failed attachments are passed to the agent as untrusted structured metadata (`UntrustedStructuredContext`), not mixed into the message body
 - **Kind 14 inbound media** — `imeta` attachments support public HTTPS URLs (NIP-92) and NIP-44 encrypted blobs; kind 15 remains AES-GCM encrypted files
 - **Kind 14 outbound media** — public `http(s)` URLs are sent as kind-14 `imeta` tags; local paths and inline buffers are rejected with optional agent guidance (`outboundMedia.localMediaGuidance`)
+- **Agent `message` tool** — agents can send ad-hoc DMs with `action=send` (cross-channel or to any npub/hex pubkey); see [outbound media](./docs/technical/outbound-media.md)
 
 ## Install
 

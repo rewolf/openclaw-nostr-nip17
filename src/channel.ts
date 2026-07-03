@@ -1,8 +1,16 @@
 import { type ChannelPlugin, DEFAULT_ACCOUNT_ID, buildChannelConfigSchema, formatPairingApproveHint } from "openclaw/plugin-sdk/core";
 import { createReplyPrefixOptions } from "openclaw/plugin-sdk/channel-runtime";
+import { createChannelMessageAdapterFromOutbound } from "openclaw/plugin-sdk/channel-outbound";
 import { collectStatusIssuesFromLastError, createDefaultChannelRuntimeState } from "openclaw/plugin-sdk/channel-status";
+import {
+  deleteActiveNip17Bus,
+  resolveActiveBusForAccount,
+  setActiveNip17Bus,
+} from "./bus-registry.js";
+import { nip17MessageActions } from "./message-actions.js";
+import { nip17OutboundAdapter } from "./outbound.js";
 import { Nip17ConfigSchema } from "./config-schema.js";
-import { normalizePubkey, startNip17Bus, type Nip17BusHandle } from "./nip17-bus.js";
+import { normalizePubkey, startNip17Bus } from "./nip17-bus.js";
 import {
   createDeliveryFailureNotifier,
   createNostrDeliverHandler,
@@ -14,10 +22,6 @@ import {
   resolveNip17Account,
   type ResolvedNip17Account,
 } from "./types.js";
-import {
-  buildOutboundKind14ImetaAttachment,
-  UnsupportedOutboundMediaError,
-} from "./outbound-media.js";
 import { prepareNonTextInboundMedia } from "./inbound-media-context.js";
 import { buildReplyParentStructuredContext } from "./inbound-parent-context.js";
 import {
@@ -31,32 +35,10 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 
-const activeBuses = new Map<string, Nip17BusHandle>();
-
-async function ensureActiveBus(accountId: string): Promise<Nip17BusHandle> {
-  const existing = activeBuses.get(accountId);
-  if (existing) return existing;
-
-  const runtime = getNip17Runtime();
-  const cfg = runtime.config.loadConfig();
-  const account = resolveNip17Account({ cfg, accountId });
-  if (!account.configured) {
-    throw new Error(`NIP-17 account ${accountId} is not configured`);
-  }
-
-  // Lazily start an outbound-capable bus when the framework has not already
-  // started this account in the current plugin instance.
-  const bus = await startNip17Bus({
-    accountId: account.accountId,
-    privateKey: account.privateKey,
-    relays: account.relays,
-    discoveryRelays: account.config.discoveryRelays,
-    onMessage: async () => {},
-    onError: () => {},
-  });
-  activeBuses.set(account.accountId, bus);
-  return bus;
-}
+const nip17MessageAdapter = createChannelMessageAdapterFromOutbound({
+  id: "nostr-nip17",
+  outbound: nip17OutboundAdapter,
+});
 
 export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
   id: "nostr-nip17",
@@ -107,8 +89,7 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
       try { return normalizePubkey(entry.replace(/^nostr:/i, "")); } catch { return entry; }
     },
     notifyApproval: async ({ id, accountId }) => {
-      const aid = accountId ?? DEFAULT_ACCOUNT_ID;
-      const bus = activeBuses.get(aid) ?? activeBuses.get(DEFAULT_ACCOUNT_ID);
+      const bus = resolveActiveBusForAccount(accountId);
       if (bus) await bus.sendDm(id, "Your pairing request has been approved!");
     },
   },
@@ -140,61 +121,9 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
     },
   },
 
-  outbound: {
-    deliveryMode: "direct",
-    textChunkLimit: 4000,
-    sendText: async ({ to, text, accountId }) => {
-      const core = getNip17Runtime();
-      const aid = accountId ?? DEFAULT_ACCOUNT_ID;
-      const bus = await ensureActiveBus(aid);
-      const tableMode = core.channel.text.resolveMarkdownTableMode({
-        cfg: core.config.loadConfig(),
-        channel: "nostr-nip17",
-        accountId: aid,
-      });
-      const message = core.channel.text.convertMarkdownTables(text ?? "", tableMode);
-      const normalizedTo = normalizePubkey(to);
-      await bus.sendDm(normalizedTo, message);
-      return {
-        channel: "nostr-nip17" as const,
-        to: normalizedTo,
-        messageId: `nostr-nip17-${Date.now()}`,
-      };
-    },
-    sendMedia: async ({ to, text, mediaUrl, accountId }) => {
-      const core = getNip17Runtime();
-      const aid = accountId ?? DEFAULT_ACCOUNT_ID;
-      const account = resolveNip17Account({ cfg: core.config.loadConfig(), accountId: aid });
-      const localMediaGuidance = account.config.outboundMedia?.localMediaGuidance;
-      const bus = await ensureActiveBus(aid);
-      const normalizedTo = normalizePubkey(to);
-
-      if (!mediaUrl?.trim()) {
-        if (!text?.trim()) {
-          throw new UnsupportedOutboundMediaError(
-            "nostr-nip17 sendMedia requires a public http(s) media URL or caption text.",
-            localMediaGuidance,
-          );
-        }
-        await bus.sendDm(normalizedTo, text);
-        return {
-          channel: "nostr-nip17" as const,
-          to: normalizedTo,
-          messageId: `nostr-nip17-${Date.now()}`,
-        };
-      }
-
-      const imetaAttachment = buildOutboundKind14ImetaAttachment(mediaUrl, localMediaGuidance);
-      await bus.sendDm(normalizedTo, text ?? "", {
-        imetaAttachments: [imetaAttachment],
-      });
-      return {
-        channel: "nostr-nip17" as const,
-        to: normalizedTo,
-        messageId: `nostr-nip17-${Date.now()}`,
-      };
-    },
-  },
+  actions: nip17MessageActions,
+  message: nip17MessageAdapter,
+  outbound: nip17OutboundAdapter,
 
   status: {
     defaultRuntime: createDefaultChannelRuntimeState(DEFAULT_ACCOUNT_ID),
@@ -422,7 +351,7 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
         },
       });
 
-      activeBuses.set(account.accountId, bus);
+      setActiveNip17Bus(account.accountId, bus);
       ctx.log?.info(`[${account.accountId}] NIP-17 provider started on ${account.relays.length} relay(s)`);
 
       // Return a promise that stays pending until abort signal fires.
@@ -432,7 +361,7 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
       return new Promise<{ stop: () => void }>((resolve) => {
         const abortHandler = () => {
           bus.close();
-          activeBuses.delete(account.accountId);
+          deleteActiveNip17Bus(account.accountId);
           ctx.log?.info(`[${account.accountId}] NIP-17 provider stopped`);
           resolve({ stop: () => {} });
         };
