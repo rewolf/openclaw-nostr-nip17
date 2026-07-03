@@ -10,6 +10,7 @@ Private DMs for [OpenClaw](https://github.com/openclaw/openclaw) via [Nostr](htt
 - **NIP-17 gift-wrapped DMs** — end-to-end encrypted direct messages
 - **Multi-account support** — run multiple npubs, each bound to a different agent
 - **Auto-reconnect** — stays connected to relays via long-lived subscriptions
+- **Relay publish retries** — transient outbound publish failures retry with short backoff before the send is marked failed
 - **Inbound media failure reporting** — failed attachments are passed to the agent as untrusted structured metadata (`UntrustedStructuredContext`), not mixed into the message body
 - **Kind 14 inbound media** — `imeta` attachments support public HTTPS URLs (NIP-92) and NIP-44 encrypted blobs; kind 15 remains AES-GCM encrypted files
 - **Kind 14 outbound media** — public `http(s)` URLs are sent as kind-14 `imeta` tags; local paths and inline buffers are rejected with optional agent guidance (`outboundMedia.localMediaGuidance`)

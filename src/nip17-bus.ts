@@ -40,6 +40,7 @@ import {
   resolveParentRumor,
   type ParentContext,
 } from "./inbound-parent-context.js";
+import { retryRelayPublishes } from "./publish-retry.js";
 
 export const DEFAULT_RELAYS = ["wss://relay.damus.io", "wss://nos.lol"];
 
@@ -200,11 +201,19 @@ async function publishOwnRelayList(
 
   if (targets.length === 0) return;
 
-  const results = await Promise.allSettled(pool.publish(targets, event));
+  const results = await retryRelayPublishes({
+    attempts: targets.map((relay) => ({
+      context: relay,
+      publish: async () => {
+        await publishEventToRelay(pool, relay, event);
+      },
+    })),
+    onError,
+  });
   const failures: string[] = [];
-  results.forEach((r, i) => {
-    if (r.status === "rejected") {
-      failures.push(`${targets[i]}: ${(r.reason as Error)?.message ?? r.reason}`);
+  results.forEach(({ context: relay, result }) => {
+    if (result.status === "rejected") {
+      failures.push(`${relay}: ${(result.reason as Error)?.message ?? result.reason}`);
     }
   });
   if (failures.length > 0 && failures.length === targets.length) {
@@ -670,45 +679,33 @@ async function publishWrappedRumor(
   // Publish recipient's wrap to all relays (ours + theirs)
   // Publish our self-copy wrap to only our relays
   // Pass onauth so publishes retry after NIP-42 auth challenges (only for trusted relays)
-  const publishAttempts: Array<{ kind: "recipient" | "self"; relay: string; promise: Promise<any> }> = [];
-
-  // Recipient wrap → all relays (ours + recipient's DM relays)
-  for (const relay of allRelays) {
-    try {
-      const pubResults = pool.publish([relay], wrapForRecipient as any, { onauth });
-      for (const p of pubResults) {
-        if (p && typeof p.catch === 'function') {
-          publishAttempts.push({ kind: "recipient", relay, promise: p });
-        }
-      }
-    } catch (err) {
-      onError?.(err as Error, `publish to ${relay}`);
-    }
-  }
-
-  // Self wrap → only our relays
-  for (const relay of relays) {
-    try {
-      const pubResults = pool.publish([relay], wrapForSelf as any, { onauth });
-      for (const p of pubResults) {
-        if (p && typeof p.catch === 'function') {
-          publishAttempts.push({ kind: "self", relay, promise: p });
-        }
-      }
-    } catch (err) {
-      onError?.(err as Error, `publish to ${relay}`);
-    }
-  }
+  const publishAttempts = [
+    ...allRelays.map((relay) => ({
+      context: { kind: "recipient" as const, relay },
+      publish: async () => {
+        await publishEventToRelay(pool, relay, wrapForRecipient as any, { onauth });
+      },
+    })),
+    ...relays.map((relay) => ({
+      context: { kind: "self" as const, relay },
+      publish: async () => {
+        await publishEventToRelay(pool, relay, wrapForSelf as any, { onauth });
+      },
+    })),
+  ];
 
   if (publishAttempts.length === 0) {
     throw new Error("No publish attempts were started for the wrapped rumor");
   }
 
-  const settled = await Promise.allSettled(publishAttempts.map((attempt) => attempt.promise));
-  const results: PublishAttemptResult[] = publishAttempts.map((attempt, index) => ({
-    kind: attempt.kind,
-    relay: attempt.relay,
-    result: settled[index],
+  const retried = await retryRelayPublishes({
+    attempts: publishAttempts,
+    onError,
+  });
+  const results: PublishAttemptResult[] = retried.map(({ context, result }) => ({
+    kind: context.kind,
+    relay: context.relay,
+    result,
   }));
 
   try {
@@ -716,6 +713,31 @@ async function publishWrappedRumor(
   } catch (err) {
     onError?.(toError(err), "publish");
     throw err;
+  }
+}
+
+async function publishEventToRelay(
+  pool: SimplePool,
+  relay: string,
+  event: Event,
+  options?: { onauth?: (authEvent: any) => any },
+): Promise<void> {
+  try {
+    const publishPromises = pool.publish([relay], event as any, options).filter(
+      (promise): promise is Promise<unknown> => Boolean(promise && typeof promise.catch === "function"),
+    );
+    if (publishPromises.length === 0) {
+      throw new Error(`No publish promises were started for ${relay}`);
+    }
+    const settled = await Promise.allSettled(publishPromises);
+    const failures = settled.flatMap((result) =>
+      result.status === "rejected" ? [toError(result.reason).message] : [],
+    );
+    if (failures.length > 0) {
+      throw new Error(failures.join("; "));
+    }
+  } catch (error) {
+    throw toError(error);
   }
 }
 
