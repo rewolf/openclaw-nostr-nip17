@@ -11,6 +11,7 @@ Private DMs for [OpenClaw](https://github.com/openclaw/openclaw) via [Nostr](htt
 - **Multi-account support** — run multiple npubs, each bound to a different agent
 - **Auto-reconnect** — stays connected to relays via long-lived subscriptions
 - **Relay publish retries** — transient outbound publish failures retry with short backoff before the send is marked failed
+- **Session-init conflict retries** — inbound DMs that hit OpenClaw's `reply session initialization conflicted` race (e.g. a heartbeat turn on the same peer) are retried with short backoff instead of being dropped; see [session-init conflicts](./docs/technical/session-init-conflict.md)
 - **Inbound media failure reporting** — failed attachments are passed to the agent as untrusted structured metadata (`UntrustedStructuredContext`), not mixed into the message body
 - **Kind 14 inbound media** — `imeta` attachments support public HTTPS URLs (NIP-92) and NIP-44 encrypted blobs; kind 15 remains AES-GCM encrypted files
 - **Kind 14 outbound media** — public `http(s)` URLs are sent as kind-14 `imeta` tags; local paths and inline buffers are rejected with optional agent guidance (`outboundMedia.localMediaGuidance`)
@@ -236,6 +237,16 @@ Minimal install checklist:
 - **allowlist** — only pubkeys in `allowFrom` can message
 - **open** — anyone can message (use with caution)
 - **disabled** — no inbound messages
+
+## Documentation
+
+| Topic | Doc |
+|-------|-----|
+| Agent workspace (untrusted metadata) | [docs/technical/agent-context.md](docs/technical/agent-context.md) |
+| Outbound media (public URL `imeta`) | [docs/technical/outbound-media.md](docs/technical/outbound-media.md) |
+| Session-init conflict retries | [docs/technical/session-init-conflict.md](docs/technical/session-init-conflict.md) |
+| **Thread routing v1 (spec)** | [docs/technical/thread-routing-v1.md](docs/technical/thread-routing-v1.md) |
+| Thread routing roadmap (fork, cron, …) | [docs/technical/thread-routing-roadmap.md](docs/technical/thread-routing-roadmap.md) |
 
 ## Agent workspace setup
 
