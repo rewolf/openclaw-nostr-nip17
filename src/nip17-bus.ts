@@ -23,7 +23,7 @@ import {
 } from "./discovery-relays.js";
 import type { DecryptedMedia, FailedMediaAttachment } from "./inbound-media-context.js";
 import { processKind14ImetaAttachments, processKind15FileAttachment } from "./inbound-media-processing.js";
-import { parseKind14ImetaTags, buildKind14ImetaTags, type Kind14ImetaAttachment } from "./kind14-imeta-tags.js";
+import { parseKind14ImetaTags, type Kind14ImetaAttachment } from "./kind14-imeta-tags.js";
 import { fetchKind14ImetaMedia } from "./kind14-imeta-media.js";
 import { deriveConversationKey } from "./media-handler.js";
 import {
@@ -31,7 +31,9 @@ import {
   fetchAndDecryptKind15File,
   type Kind15FileMetadata,
 } from "./kind15-handler.js";
-import { createInboundReplyFn, toError } from "./reply-delivery.js";
+import { toError } from "./reply-delivery.js";
+import { buildDmRumorTags } from "./threading/build-rumor-tags.js";
+import type { InboundRumorMeta } from "./threading/types.js";
 import { assertPublishSucceeded, type PublishAttemptResult } from "./publish-results.js";
 import { createRumorCache } from "./rumor-cache.js";
 import {
@@ -58,6 +60,7 @@ const STATE_PERSIST_DEBOUNCE_MS = 5000;
 
 export type { DecryptedMedia, FailedMediaAttachment } from "./inbound-media-context.js";
 export type { ParentContext } from "./inbound-parent-context.js";
+export type { InboundRumorMeta } from "./threading/types.js";
 
 export interface Nip17BusOptions {
   privateKey: string;
@@ -80,12 +83,13 @@ export interface Nip17BusOptions {
   onMessage: (
     senderPubkey: string,
     text: string,
-    reply: (text: string) => Promise<void>,
+    sendDm: (text: string, options?: Nip17SendDmOptions) => Promise<void>,
     media: DecryptedMedia[] | undefined,
     failedMedia: FailedMediaAttachment[] | undefined,
     messageKind: 14 | 15 | undefined,
     react: (emoji: string) => Promise<void>,
-    parentContext?: ParentContext,
+    parentContext: ParentContext | undefined,
+    rumorMeta: InboundRumorMeta,
   ) => Promise<void>;
   onError?: (error: Error, context: string) => void;
   onConnect?: (relay: string) => void;
@@ -95,6 +99,8 @@ export interface Nip17BusOptions {
 
 export interface Nip17SendDmOptions {
   imetaAttachments?: readonly Kind14ImetaAttachment[];
+  threadId?: string;
+  subject?: string;
 }
 
 export interface Nip17BusHandle {
@@ -386,22 +392,19 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
       const senderPubkey = rumor.pubkey;
       const text = rumor.content;
 
-      const replyFn = createInboundReplyFn({
-        sendDm: (text) =>
-          sendNip17Dm(
-            pool,
-            sk,
-            senderPubkey,
-            text,
-            relays,
-            trustedRelays,
-            discoveryRelaysOption,
-            rumorCache,
-            onError,
-          ),
-        onError,
-        errorContext: `reply to ${senderPubkey}`,
-      });
+      const senderSendDm = (text: string, options?: Nip17SendDmOptions): Promise<void> =>
+        sendNip17Dm(
+          pool,
+          sk,
+          senderPubkey,
+          text,
+          relays,
+          trustedRelays,
+          discoveryRelaysOption,
+          rumorCache,
+          onError,
+          options,
+        );
 
       // Create reaction function — targets this rumor (NIP-25 + ["k", "14"]),
       // wrapped to prevent unhandled rejections
@@ -476,12 +479,16 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
       await onMessage(
         senderPubkey,
         text,
-        replyFn,
+        senderSendDm,
         decryptedMedia,
         failedMedia,
         messageKind,
         reactFn,
         parentContext,
+        {
+          tags: rumor.tags ?? [],
+          rumorId: rumor.id,
+        },
       );
       lastRumorAt = Math.max(lastRumorAt, rumor.created_at);
       scheduleStatePersist(event.created_at, event.id);
@@ -581,7 +588,7 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
       discoveryRelaysOption,
       rumorCache,
       onError,
-      options?.imetaAttachments,
+      options,
     );
   };
 
@@ -751,9 +758,14 @@ async function sendNip17Dm(
   discoveryRelaysOption: string[] | undefined,
   rumorCache: ReturnType<typeof createRumorCache>,
   onError?: (error: Error, context: string) => void,
-  imetaAttachments?: readonly Kind14ImetaAttachment[],
+  options?: Nip17SendDmOptions,
 ): Promise<void> {
-  const tags: string[][] = [["p", toPubkey], ...buildKind14ImetaTags(imetaAttachments ?? [])];
+  const tags = buildDmRumorTags({
+    peerPubkey: toPubkey,
+    threadId: options?.threadId,
+    subject: options?.subject,
+    imeta: options?.imetaAttachments,
+  });
   await publishWrappedRumor(
     pool,
     sk,

@@ -52,6 +52,17 @@ export function resolveDefaultNip17AccountId(cfg: OpenClawConfig): string {
  * Merge base (top-level) config with per-account overrides.
  * Account-level values take precedence over base values.
  */
+function mergeThreads(
+  base: Nip17AccountConfig["threads"],
+  override: Nip17AccountConfig["threads"],
+): Nip17AccountConfig["threads"] {
+  if (!base && !override) return undefined;
+  return {
+    ...base,
+    ...override,
+  };
+}
+
 function mergeAccountConfig(base: Nip17Config, accountOverride: Nip17AccountConfig | undefined): Nip17AccountConfig {
   if (!accountOverride) return base;
   return {
@@ -62,6 +73,7 @@ function mergeAccountConfig(base: Nip17Config, accountOverride: Nip17AccountConf
     discoveryRelays: accountOverride.discoveryRelays ?? base.discoveryRelays,
     allowFrom: accountOverride.allowFrom ?? base.allowFrom,
     reactionToggle: mergeReactionToggle(base.reactionToggle, accountOverride.reactionToggle),
+    threads: mergeThreads(base.threads, accountOverride.threads),
     outboundMedia: accountOverride.outboundMedia ?? base.outboundMedia,
   };
 }
@@ -108,6 +120,7 @@ export function resolveNip17Account(opts: {
       dmPolicy: merged.dmPolicy,
       allowFrom: merged.allowFrom,
       reactionToggle: merged.reactionToggle,
+      threads: merged.threads,
       outboundMedia: merged.outboundMedia,
     },
   };

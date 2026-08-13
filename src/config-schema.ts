@@ -10,6 +10,11 @@ export const ReactionToggleSchema = z.object({
   onCompactionStart: z.boolean().optional(),
 });
 
+export const ThreadsSchema = z.object({
+  enabled: z.boolean().optional(),
+  inheritFromParent: z.boolean().optional(),
+});
+
 export const OutboundMediaSchema = z.object({
   /**
    * Shown to the agent when outbound media is not a public http(s) URL
@@ -34,6 +39,7 @@ export const Nip17AccountConfigSchema = z.object({
   allowFrom: z.array(allowFromEntry).optional(),
   groupAllowFrom: z.array(allowFromEntry).optional(),
   reactionToggle: ReactionToggleSchema.optional(),
+  threads: ThreadsSchema.optional(),
   outboundMedia: OutboundMediaSchema.optional(),
 });
 

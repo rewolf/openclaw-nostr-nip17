@@ -63,13 +63,89 @@ No new inbound tags required. Initiation is **agent-side only**:
 
 ### Implementation options
 
-| Approach | Pros | Cons |
-|----------|------|------|
-| **A. Skill + `message` tool** | No new code if agent can target thread via extended `message` action | Requires `message` tool to accept `threadId` param |
-| **B. Custom tool `nostr_begin_thread`** | Explicit, testable | New tool surface |
-| **C. Slash command `/thread [subject]`** | User-visible | Needs command parser in plugin |
+v1-fork has two **layers** that are easy to conflate. They solve different problems and compose together.
 
-**Recommendation:** **B** (`nostr_begin_thread`) or extend existing `message` `action=send` with optional `threadId` + `subject`.
+| Layer | What it is | Delivers |
+|-------|------------|----------|
+| **Platform (A)** | `messaging.resolveOutboundSessionRoute` on the channel plugin, using OpenClaw's `buildThreadAwareOutboundSessionRoute` | Maps `threadId` → `…:thread:<uuid>` session key for **any** outbound path (`message` tool, cron `delivery.threadId`, etc.) |
+| **Agent UX (B)** | Custom tool `nostr_begin_thread` | Agent-initiated empty topic without managing UUIDs, session keys, or Nostr tags |
+| **User UX (C)** | Slash command `/thread [subject]` | User-visible topic creation from the chat client |
+
+**Recommendation:** implement **shared thread internals once**, then **A** for platform integration and **B** for v1-fork agent UX. **B paves the natural path to v2** (`nostr_fork_thread` as a sibling tool that adds `forkSessionEntryFromParent`). **A** is still needed for Cron+ and generic `message` tool flows even if B exists.
+
+#### What v1 already ships (baseline for v1-fork)
+
+| Capability | Status |
+|------------|--------|
+| Inbound `thread` tag → `:thread:<uuid>` session key | Implemented |
+| Agent reply echo (`thread` / `subject` on outbound kind 14) | Implemented |
+| `outbound.sendText` / `sendMedia` pass `threadId` → wire tags | Implemented |
+| `messaging.resolveOutboundSessionRoute` | **Not implemented** |
+| `nostr_begin_thread` tool | **Not implemented** |
+| Outbound `subject` via `message` tool | **Not implemented** (only `threadId` on outbound adapter today) |
+
+#### Option A — Platform routing (`resolveOutboundSessionRoute`)
+
+OpenClaw's `message(action=send)` already accepts `threadId`. When the channel plugin implements `messaging.resolveOutboundSessionRoute`, core can:
+
+1. Resolve `threadId` → threaded `sessionKey` via `buildThreadAwareOutboundSessionRoute`.
+2. Call `ensureOutboundSessionEntry` so session metadata exists at the correct key.
+3. Pass `threadId` through to `outbound.sendText` (already wired for nostr-nip17).
+
+**Pros:** One fix benefits v1-fork via `message` tool, Cron+ `delivery.threadId`, and any future outbound path. Aligns with Slack, Telegram, ClickClack, etc.
+
+**Cons:** Does not give agents a dedicated "begin thread" action. Agent must have `message` in its tool allowlist, generate a valid UUID, and pass `to` + `threadId` explicitly. Does **not** implement v2 transcript fork by itself.
+
+**Partial today:** Even without A, `message(..., threadId=…)` would tag the Nostr DM correctly, but OpenClaw's **fallback** outbound session resolver ignores `threadId` and records metadata on the **main** session key. The send is not mirrored into the main transcript when `threadId` mismatches the current session (good), but the threaded session entry is not bootstrapped properly until the user sends an inbound message with the same `thread` tag.
+
+#### Option B — Custom tool `nostr_begin_thread`
+
+Explicit agent-facing API for v1-fork. Hides Nostr and OpenClaw details.
+
+**Pros:** Testable, clear prompts/skills, no dependency on `message` tool allowlist. **Natural evolution to v2:** `nostr_fork_thread` reuses the same internals and adds `forkSessionEntryFromParent`. Best agent-facing design for multi-session.
+
+**Cons:** New tool surface to register and document. Cron and non-agent outbound paths still need A (or duplicate logic inside each path).
+
+#### Option C — Slash command `/thread [subject]`
+
+User types a command; plugin creates UUID and sends (or instructs client). Useful when the **user** initiates the split, not the agent.
+
+**Pros:** Visible, no model tool call required.
+
+**Cons:** Separate parser; overlaps with client-side "new topic" UI.
+
+#### Built-in OpenClaw tools — what does *not* work for v1-fork
+
+| Tool | Fit for v1-fork | Why |
+|------|-----------------|-----|
+| `message(action=send, threadId=…)` | Partial (wire yes, session bootstrap needs A) | See Option A |
+| `sessions_spawn` | No | Creates `agent:…:subagent:…` keys, not peer `:thread:` sessions |
+| `sessions_send` | No | Core **rejects** thread session keys for inter-session send |
+| Inbound reply path | N/A | Only routes when the **client** sends a `thread` tag on the rumor |
+
+#### v1-fork runtime flow (either A or B)
+
+The agent turn that **initiates** a topic still runs in **main** (or whichever session received the user's request). Initiation is an **outbound send**, not a session switch:
+
+```
+User (main) → agent decides to open topic
+  → tool/message sends kind 14 with ["thread", uuid] (+ optional subject)
+  → client opens topic tab on first inbound threaded message
+User replies in topic (client must tag thread on rumor)
+  → inbound routing creates/continues …:thread:<uuid> session
+  → agent runs in isolated thread transcript from here
+```
+
+#### Layered implementation plan (suggested)
+
+```
+Shared internals (threading/, sendDm with tags, session key helpers)
+  ├─ A: messaging.resolveOutboundSessionRoute     ← Cron+, message tool, core mirror
+  ├─ B: nostr_begin_thread                        ← v1-fork agent UX
+  └─ v2: nostr_fork_thread                        ← B + forkSessionEntryFromParent
+```
+
+**Do not treat A and B as mutually exclusive.** B should call the same helpers A exposes; v2's fork tool extends B's orchestration.
 
 ### Tool sketch (`nostr_begin_thread`)
 
@@ -147,6 +223,8 @@ v1.1 is the **recommended default** until true fork is implemented: better UX th
 ## v2 — True session fork (transcript copy)
 
 **Goal:** New topic session **inherits** the main session's transcript (or a branch), matching OpenClaw's internal fork semantics.
+
+**Relationship to v1-fork options:** v2 is **`nostr_fork_thread`** — the same orchestration as Option **B** (`nostr_begin_thread`), plus `forkSessionEntryFromParent`. Option **A** (`resolveOutboundSessionRoute`) remains useful for outbound metadata and non-agent paths but does not replace the fork tool. Implement shared thread internals first so B and v2 share one code path.
 
 ### User story
 
@@ -368,20 +446,22 @@ Document recommended settings for topic-heavy deployments.
 | 2026-07-10 | Heartbeat/cron → thread deferred; heartbeat stays on main in v1. |
 | 2026-07-10 | Agent fork phased: v1-fork (empty) → v1.1 (handoff text) → v2 (`forkSessionEntryFromParent`). |
 | 2026-07-10 | Cron thread delivery via existing `delivery.threadId` mapping. |
+| 2026-07-10 | v1-fork options clarified: **A** = platform `resolveOutboundSessionRoute`; **B** = `nostr_begin_thread` (recommended agent UX, path to v2); composable, not either/or. |
 
 ---
 
 ## Implementation priority (suggested)
 
 ```
-1. v1 core (tags, session keys, outbound echo)     ← blocking
-2. Parent thread inheritance (if parent ctx ready)  ← high value, low wire change
-3. v1-fork tool (agent empty topic)               ← agent UX
-4. v1.1 handoff skill                             ← mostly docs/prompts
-5. Cron+ thread delivery                          ← ops convenience
-6. v2 true fork                                   ← complex, high value
-7. Heartbeat thread target                        ← optional
-8. Outbound e tags                                ← separate track (TODO.md)
+1. v1 core (tags, session keys, outbound echo)     ← done
+2. Parent thread inheritance                       ← done (config-gated)
+3. A: resolveOutboundSessionRoute                  ← platform layer (Cron+, message tool)
+4. B: nostr_begin_thread                          ← v1-fork agent UX
+5. v1.1 handoff skill                             ← mostly docs/prompts on top of B
+6. Cron+ thread delivery                          ← needs A
+7. v2: nostr_fork_thread                           ← B + forkSessionEntryFromParent
+8. Heartbeat thread target                        ← optional
+9. Outbound e tags                                ← separate track (TODO.md)
 ```
 
 ---
@@ -391,3 +471,4 @@ Document recommended settings for topic-heavy deployments.
 | Version | Date | Summary |
 |---------|------|---------|
 | 1.0 | 2026-07-10 | Initial roadmap: v1-fork, v1.1, v2, cron+, deferred heartbeat. |
+| 1.1 | 2026-07-10 | Expanded v1-fork options: platform (A) vs agent tool (B) vs slash (C); v1 shipped baseline; builtin tool matrix; layered plan toward v2. |

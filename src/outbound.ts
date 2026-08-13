@@ -19,7 +19,7 @@ export const nip17OutboundAdapter: ChannelOutboundAdapter = {
       messageSendingHooks: true,
     },
   },
-  sendText: async ({ to, text, accountId }) => {
+  sendText: async ({ to, text, accountId, threadId }) => {
     const core = getNip17Runtime();
     const aid = accountId ?? DEFAULT_ACCOUNT_ID;
     const bus = await ensureActiveBus(aid);
@@ -30,20 +30,29 @@ export const nip17OutboundAdapter: ChannelOutboundAdapter = {
     });
     const message = core.channel.text.convertMarkdownTables(text ?? "", tableMode);
     const normalizedTo = normalizePubkey(to);
-    await bus.sendDm(normalizedTo, message);
+    await bus.sendDm(normalizedTo, message, {
+      ...(threadId != null && String(threadId).trim()
+        ? { threadId: String(threadId).trim() }
+        : {}),
+    });
     return {
       channel: "nostr-nip17" as const,
       to: normalizedTo,
       messageId: `nostr-nip17-${Date.now()}`,
     };
   },
-  sendMedia: async ({ to, text, mediaUrl, accountId }) => {
+  sendMedia: async ({ to, text, mediaUrl, accountId, threadId }) => {
     const core = getNip17Runtime();
     const aid = accountId ?? DEFAULT_ACCOUNT_ID;
     const account = resolveNip17Account({ cfg: core.config.loadConfig(), accountId: aid });
     const localMediaGuidance = account.config.outboundMedia?.localMediaGuidance;
     const bus = await ensureActiveBus(aid);
     const normalizedTo = normalizePubkey(to);
+
+    const threadOptions =
+      threadId != null && String(threadId).trim()
+        ? { threadId: String(threadId).trim() }
+        : {};
 
     if (!mediaUrl?.trim()) {
       if (!text?.trim()) {
@@ -52,7 +61,7 @@ export const nip17OutboundAdapter: ChannelOutboundAdapter = {
           localMediaGuidance,
         );
       }
-      await bus.sendDm(normalizedTo, text);
+      await bus.sendDm(normalizedTo, text, threadOptions);
       return {
         channel: "nostr-nip17" as const,
         to: normalizedTo,
@@ -63,6 +72,7 @@ export const nip17OutboundAdapter: ChannelOutboundAdapter = {
     const imetaAttachment = buildOutboundKind14ImetaAttachment(mediaUrl, localMediaGuidance);
     await bus.sendDm(normalizedTo, text ?? "", {
       imetaAttachments: [imetaAttachment],
+      ...threadOptions,
     });
     return {
       channel: "nostr-nip17" as const,

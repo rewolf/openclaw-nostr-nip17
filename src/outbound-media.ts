@@ -39,6 +39,117 @@ export function stripAgentMediaPrefix(value: string): string {
   return trimmed.replace(/^\s*MEDIA\s*:\s*/i, "").trim();
 }
 
+/**
+ * Extract standalone `MEDIA:` lines from assistant text (legacy OpenClaw
+ * attachment directives). Lines inside code fences are left alone.
+ */
+export function splitMediaDirectivesFromText(raw: string): {
+  text: string;
+  mediaUrls: string[];
+} {
+  const trimmedRaw = raw.trimEnd();
+  if (!trimmedRaw.trim()) {
+    return { text: "", mediaUrls: [] };
+  }
+
+  const mediaUrls: string[] = [];
+  const keptLines: string[] = [];
+  let inFence = false;
+
+  for (const line of trimmedRaw.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) {
+      inFence = !inFence;
+      keptLines.push(line);
+      continue;
+    }
+    if (inFence) {
+      keptLines.push(line);
+      continue;
+    }
+
+    const trimmedStart = line.trimStart();
+    if (!/^MEDIA\s*:/i.test(trimmedStart)) {
+      keptLines.push(line);
+      continue;
+    }
+
+    const afterPrefix = stripAgentMediaPrefix(trimmedStart);
+    if (!afterPrefix) {
+      keptLines.push(line);
+      continue;
+    }
+
+    // One MEDIA line may list multiple space-separated URLs/paths.
+    for (const part of afterPrefix.split(/\s+/).filter(Boolean)) {
+      mediaUrls.push(part);
+    }
+  }
+
+  return {
+    text: keptLines.join("\n").trimEnd(),
+    mediaUrls,
+  };
+}
+
+/** Prefer multi-attachment fields, then legacy single fields. */
+export function collectPayloadMediaUrls(payload: {
+  mediaUrls?: readonly (string | null | undefined)[] | null;
+  mediaUrl?: string | null;
+  mediaPath?: string | null;
+}): string[] {
+  const fromList = (payload.mediaUrls ?? [])
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .filter(Boolean);
+  if (fromList.length > 0) {
+    return fromList;
+  }
+  for (const single of [payload.mediaUrl, payload.mediaPath]) {
+    const trimmed = typeof single === "string" ? single.trim() : "";
+    if (trimmed) {
+      return [trimmed];
+    }
+  }
+  return [];
+}
+
+/**
+ * Normalize a deliverable reply: merge structured media fields with any
+ * leftover standalone `MEDIA:` lines in text, and strip those lines from
+ * the caption that will be sent.
+ */
+export function normalizeOutboundReplyMedia(payload: {
+  text?: string | null;
+  mediaUrls?: readonly (string | null | undefined)[] | null;
+  mediaUrl?: string | null;
+  mediaPath?: string | null;
+}): { text: string; mediaUrls: string[] } {
+  const split = splitMediaDirectivesFromText(payload.text ?? "");
+  const seen = new Set<string>();
+  const mediaUrls: string[] = [];
+  for (const value of [
+    ...collectPayloadMediaUrls(payload),
+    ...split.mediaUrls,
+  ]) {
+    const normalized = stripAgentMediaPrefix(value);
+    if (!normalized || seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    mediaUrls.push(normalized);
+  }
+  return { text: split.text, mediaUrls };
+}
+
+export function buildOutboundKind14ImetaAttachments(
+  mediaUrls: readonly string[],
+  localMediaGuidance?: string,
+): Kind14ImetaAttachment[] {
+  return mediaUrls.map((mediaUrl) =>
+    buildOutboundKind14ImetaAttachment(mediaUrl, localMediaGuidance),
+  );
+}
+
 /** True when the value is a public http(s) URL suitable for kind-14 imeta. */
 export function isPublicHttpMediaUrl(value: string): boolean {
   const normalized = stripAgentMediaPrefix(value);

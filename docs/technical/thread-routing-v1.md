@@ -2,7 +2,7 @@
 
 This document specifies **v1** of parallel conversation threads for the `nostr-nip17` OpenClaw channel plugin. It is written for implementers who may not have prior context on OpenClaw or Nostr.
 
-**Status:** Specification (not yet implemented in the plugin).
+**Status:** Implemented in the plugin (v1).
 
 **Related:**
 
@@ -284,7 +284,7 @@ The client **must not**:
 
 ---
 
-## 8. Configuration (proposed)
+## 8. Configuration
 
 Add to `channels.nostr-nip17` (and per-account overrides):
 
@@ -297,18 +297,33 @@ No new config is required for clients; thread ids are carried on events.
 
 ---
 
-## 9. Implementation checklist
+## 9. Agent-initiated topics (v1-fork preview)
 
-### Plugin (`nostr-nip17`)
+Client-initiated threads (inbound `thread` tag) are **implemented** in v1. **Agent-initiated** empty topics are **roadmap** work — see [thread-routing-roadmap.md](./thread-routing-roadmap.md#v1-fork--agent-created-topic-no-context).
 
-- [ ] `src/thread-tags.ts` — parse/normalize `thread` and `subject` from rumor tags; validate UUID.
-- [ ] `src/session-route.ts` — `resolveNip17SessionKey(route, threadId?)` wrapping `resolveThreadSessionKeys`.
-- [ ] `src/channel.ts` — inbound: resolve thread, set `SessionKey` / `MessageThreadId`; outbound path unchanged at dispatch layer.
-- [ ] `src/nip17-bus.ts` — extend `sendNip17Dm` (and kind 15 if applicable) to accept optional `threadId` / `subject` in tags.
-- [ ] `src/outbound.ts` — thread-aware delivery: read thread from session route / delivery context when sending.
-- [ ] `src/reply-delivery.ts` or deliver handler — pass thread metadata from inbound session into outbound replies.
-- [ ] Persist `subject` on session entry when present inbound.
-- [ ] Tests: tag parsing, session key mapping, outbound tag inclusion, main-vs-thread isolation, `/new` does not cross keys.
+Summary for implementers:
+
+- **Option B** (`nostr_begin_thread`) is the recommended **agent UX** and the natural base for **v2** (`nostr_fork_thread`).
+- **Option A** (`messaging.resolveOutboundSessionRoute`) is the recommended **platform layer** for `message` tool and Cron+ paths; compose with B rather than choosing one.
+- Built-in `sessions_spawn` / `sessions_send` do **not** substitute for Nostr thread sessions.
+
+---
+
+## 10. Implementation checklist
+
+### Plugin (`nostr-nip17`) — v1 core
+
+- [x] `src/threading/tags.ts` — parse/normalize `thread` and `subject`; validate UUID.
+- [x] `src/threading/session-route.ts` — `resolveNip17SessionKey`, `extractThreadFromSessionKey`.
+- [x] `src/channel/inbound-dispatch.ts` + `src/channel.ts` — inbound routing, `SessionKey` / `MessageThreadId`.
+- [x] `src/nip17-bus.ts` — `sendNip17Dm` accepts `threadId` / `subject`; `InboundRumorMeta` on `onMessage`.
+- [x] `src/outbound.ts` — pass `threadId` from `ChannelOutboundContext` to `sendDm`.
+- [x] `src/reply-delivery.ts` — thread-aware inbound reply closure.
+- [x] `threads` config schema + merge in `types.ts`.
+- [x] Tests under `src/threading/`, `src/channel/`.
+- [ ] `messaging.resolveOutboundSessionRoute` — v1-fork platform layer (roadmap Option A).
+- [ ] `nostr_begin_thread` tool — v1-fork agent UX (roadmap Option B).
+- [ ] Outbound `subject` via `message` tool (optional; reply path already supports subject from inbound).
 
 ### OpenClaw integration points
 
@@ -317,17 +332,17 @@ No new config is required for clients; thread ids are carried on events.
 | `resolveAgentRoute` | `openclaw/plugin-sdk/routing` | Base peer session key |
 | `resolveThreadSessionKeys` | `openclaw/plugin-sdk/routing` | Append `:thread:<id>` |
 | `parseThreadSessionSuffix` | `openclaw/plugin-sdk/routing` | Outbound: extract thread from session key |
-| `buildThreadAwareOutboundSessionRoute` | `openclaw/plugin-sdk/core` | Optional: align with other channels' outbound routing |
+| `buildThreadAwareOutboundSessionRoute` | `openclaw/plugin-sdk/core` | **Roadmap Option A:** outbound session bootstrap for `message` tool / cron |
 
 ### Client (separate repo)
 
-- [ ] New topic UI → UUID + optional subject.
+- [ ] New topic UI → UUID + optional subject on **inner kind-14 rumor** (required for routing).
 - [ ] Main chat view always available per peer.
 - [ ] Outbound tag builder and inbound router.
 
 ---
 
-## 10. Test plan
+## 11. Test plan
 
 ### Unit tests
 
@@ -354,7 +369,7 @@ No new config is required for clients; thread ids are carried on events.
 
 ---
 
-## 11. Security and abuse notes
+## 12. Security and abuse notes
 
 - `thread` tags are **untrusted** transport metadata (like `subject`). They must not be treated as authorization boundaries beyond "same paired peer."
 - A peer can spawn arbitrary thread UUIDs; session store growth is bounded by `session.maintenance` in OpenClaw.
@@ -367,3 +382,4 @@ No new config is required for clients; thread ids are carried on events.
 | Version | Date | Summary |
 |---------|------|---------|
 | 1.0 | 2026-07-10 | Initial v1 spec: client-initiated UUID threads, main chat default, inner-rumor tags. |
+| 1.1 | 2026-07-10 | Mark v1 implemented; checklist updated; v1-fork options pointer; client must tag inner rumor. |

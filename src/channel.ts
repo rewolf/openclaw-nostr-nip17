@@ -7,14 +7,18 @@ import {
   resolveActiveBusForAccount,
   setActiveNip17Bus,
 } from "./bus-registry.js";
+import { buildNip17MessageToolHints } from "./agent-prompt.js";
 import { nip17MessageActions } from "./message-actions.js";
 import { nip17OutboundAdapter } from "./outbound.js";
 import { Nip17ConfigSchema } from "./config-schema.js";
 import { normalizePubkey, startNip17Bus } from "./nip17-bus.js";
+import { buildInboundDispatchContext } from "./channel/inbound-dispatch.js";
 import {
   createDeliveryFailureNotifier,
+  createInboundReplyFn,
   createNostrDeliverHandler,
 } from "./reply-delivery.js";
+import { runWithSessionConflictRetry } from "./session-conflict-retry.js";
 import { getNip17Runtime } from "./runtime.js";
 import {
   listNip17AccountIds,
@@ -54,6 +58,10 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
   capabilities: {
     chatTypes: ["direct"],
     media: true,
+  },
+  agentPrompt: {
+    messageToolHints: ({ cfg, accountId }) =>
+      buildNip17MessageToolHints({ cfg, accountId }),
   },
   reload: { configPrefixes: ["channels.nostr-nip17"] },
   configSchema: buildChannelConfigSchema(Nip17ConfigSchema),
@@ -169,7 +177,7 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
         privateKey: account.privateKey,
         relays: account.relays,
         discoveryRelays: account.config.discoveryRelays,
-        onMessage: async (senderPubkey, text, replyFn, media, failedMedia, messageKind, reactFn, parentContext) => {
+        onMessage: async (senderPubkey, text, sendDm, media, failedMedia, messageKind, reactFn, parentContext, rumorMeta) => {
           const hasMedia = media && media.length > 0;
           const hasFailedMedia = failedMedia && failedMedia.length > 0;
           const mediaDesc = hasMedia ? ` with ${media.length} media attachment(s)` : "";
@@ -194,11 +202,38 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
           const cfg = runtime.config.loadConfig();
 
           // Resolve agent route for this channel
-          const route = runtime.channel.routing.resolveAgentRoute({
+          let route = runtime.channel.routing.resolveAgentRoute({
             cfg,
             channel: "nostr-nip17",
             accountId: account.accountId,
             peer: { kind: "direct", id: senderPubkey },
+          });
+
+          const routing = buildInboundDispatchContext({
+            route: {
+              sessionKey: route.sessionKey,
+              mainSessionKey: route.mainSessionKey,
+            },
+            rumorMeta,
+            parentContext,
+            threadsEnabled: account.config.threads?.enabled ?? true,
+            inheritFromParent: account.config.threads?.inheritFromParent ?? true,
+            onThreadWarning: (message) =>
+              ctx.log?.warn?.(`[${account.accountId}] ${message}`),
+          });
+
+          route = {
+            ...route,
+            sessionKey: routing.sessionKey,
+            lastRoutePolicy: routing.lastRoutePolicy,
+          };
+
+          const replyFn = createInboundReplyFn({
+            sendDm,
+            threadId: routing.threadId,
+            subject: routing.subject,
+            onError: (error, errorContext) => ctx.log?.error?.(`[${account.accountId}] ${errorContext}: ${error.message}`),
+            errorContext: `reply to ${senderPubkey}`,
           });
 
           // Build inbound context with media attachments
@@ -271,6 +306,7 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
 
           const parentStructuredContext = buildReplyParentStructuredContext(parentContext);
           const mergedStructuredContext = [
+            ...(routing.threadStructuredContext ?? []),
             ...(parentStructuredContext ?? []),
             ...(untrustedStructuredContext ?? []),
           ];
@@ -281,7 +317,8 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
             From: `nostr:${senderPubkey}`,
             To: senderPubkey,
             SenderId: senderPubkey,
-            SessionKey: route.sessionKey,
+            SessionKey: routing.sessionKey,
+            MessageThreadId: routing.messageThreadId,
             AccountId: account.accountId,
             ChatType: "direct",
             CommandAuthorized: true,
@@ -308,33 +345,38 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
             log: ctx.log,
             accountId: account.accountId,
             senderPubkey,
+            localMediaGuidance: account.config.outboundMedia?.localMediaGuidance,
           });
 
           // Dispatch reply through the full pipeline.
           // dispatcherOptions: delivery + typing-side hooks (onReplyStart lives here).
           // replyOptions: agent-lifecycle hooks (tool/plan/compaction) and onModelSelected,
           // which the prefix template needs to interpolate {{model}} post-fallback.
-          await runtime.channel.reply.dispatchReplyWithBufferedBlockDispatcher({
-            ctx: ctxPayload,
-            cfg,
-            dispatcherOptions: {
-              ...prefixOptions,
-              onReplyStart: replyReactionHooks.onReplyStart,
-              deliver,
-              onError: (err: unknown, info?: { kind?: string }) => {
-                const kind = info?.kind ?? "unknown";
-                ctx.log?.error?.(
-                  `[${account.accountId}] NIP-17 dispatch error (${kind}): ${String(err)}`,
-                );
-                void notifyDeliveryFailure(err);
-              },
-            },
-            replyOptions: {
-              onModelSelected,
-              onToolStart: replyReactionHooks.onToolStart,
-              onPlanUpdate: replyReactionHooks.onPlanUpdate,
-              onCompactionStart: replyReactionHooks.onCompactionStart,
-            },
+          await runWithSessionConflictRetry({
+            onRetry: (err) => ctx.log?.warn?.(`[${account.accountId}] ${err.message}`),
+            run: () =>
+              runtime.channel.reply.dispatchReplyWithBufferedBlockDispatcher({
+                ctx: ctxPayload,
+                cfg,
+                dispatcherOptions: {
+                  ...prefixOptions,
+                  onReplyStart: replyReactionHooks.onReplyStart,
+                  deliver,
+                  onError: (err: unknown, info?: { kind?: string }) => {
+                    const kind = info?.kind ?? "unknown";
+                    ctx.log?.error?.(
+                      `[${account.accountId}] NIP-17 dispatch error (${kind}): ${String(err)}`,
+                    );
+                    void notifyDeliveryFailure(err);
+                  },
+                },
+                replyOptions: {
+                  onModelSelected,
+                  onToolStart: replyReactionHooks.onToolStart,
+                  onPlanUpdate: replyReactionHooks.onPlanUpdate,
+                  onCompactionStart: replyReactionHooks.onCompactionStart,
+                },
+              }),
           });
         },
         onError: (error, context) => {

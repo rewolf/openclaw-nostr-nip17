@@ -28,6 +28,14 @@ Messages via the `nostr-nip17` channel include **untrusted metadata** blocks in 
 
 - Respond to the user's actual message in `Body` / `RawBody`
 - Trust that reply routing via `SenderId` is already handled by the channel
+
+**Outbound images / files:**
+
+OpenClaw’s generic `MEDIA:/local/path` shortcut does **not** work for Nostr recipients. Attachments must be public `http(s)` URLs (kind-14 `imeta`).
+
+1. Upload non-sensitive files with the `share-file-non-privately` skill (never confidential files).
+2. Send the returned `rawResourceUrl` via `message(media=<https-url>)` or a standalone `MEDIA:https://...` line.
+3. Prefer markdown image embeds of that public URL when the client renders them; still attach via `media` / `MEDIA:https://...` when you need a real attachment.
 ```
 
 ## What the plugin attaches
@@ -40,7 +48,10 @@ Messages via the `nostr-nip17` channel include **untrusted metadata** blocks in 
 
 The message text itself is in `Body` / `RawBody`. Metadata is transport context, not user content.
 
+The plugin also injects channel `messageToolHints` reminding the agent that outbound media must be public URLs (see [outbound media](./outbound-media.md)).
+
 ## Related
 
+- [Outbound media (public URL `imeta`)](./outbound-media.md)
 - [OpenClaw system prompt — untrusted metadata](https://github.com/openclaw/openclaw/blob/main/docs/concepts/system-prompt.md)
 - [Delivery troubleshooting](./delivery.md)

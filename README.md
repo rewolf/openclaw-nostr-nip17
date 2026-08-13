@@ -14,7 +14,7 @@ Private DMs for [OpenClaw](https://github.com/openclaw/openclaw) via [Nostr](htt
 - **Session-init conflict retries** — inbound DMs that hit OpenClaw's `reply session initialization conflicted` race (e.g. a heartbeat turn on the same peer) are retried with short backoff instead of being dropped; see [session-init conflicts](./docs/technical/session-init-conflict.md)
 - **Inbound media failure reporting** — failed attachments are passed to the agent as untrusted structured metadata (`UntrustedStructuredContext`), not mixed into the message body
 - **Kind 14 inbound media** — `imeta` attachments support public HTTPS URLs (NIP-92) and NIP-44 encrypted blobs; kind 15 remains AES-GCM encrypted files
-- **Kind 14 outbound media** — public `http(s)` URLs are sent as kind-14 `imeta` tags; local paths and inline buffers are rejected with optional agent guidance (`outboundMedia.localMediaGuidance`)
+- **Kind 14 outbound media** — public `http(s)` URLs are sent as kind-14 `imeta` tags; local paths and inline buffers are rejected with optional agent guidance (`outboundMedia.localMediaGuidance`). Channel prompt hints + reply delivery strip leftover `MEDIA:` lines so local-path leaks fail with guidance instead of arriving as plain text.
 - **Agent `message` tool** — agents can send ad-hoc DMs with `action=send` (cross-channel or to any npub/hex pubkey); see [outbound media](./docs/technical/outbound-media.md)
 
 ## Install
@@ -161,6 +161,8 @@ Each agent npub should have their DM relay list published (kind 10050), it also 
 | `name` | string | — | account | Display name for the account |
 | `enabled` | boolean | `true` | account | Enable or disable that account |
 | `reactionToggle` | object | all enabled | top-level or account | Per-reaction on/off for status emoji (NIP-25) sent while processing DMs |
+| `threads.enabled` | boolean | `true` | top-level or account | When `false`, ignore `thread` tags and route all DMs to the main session |
+| `threads.inheritFromParent` | boolean | `true` | top-level or account | Inherit `thread` from a resolved parent rumor when the message has no `thread` tag |
 | `outboundMedia.localMediaGuidance` | string | — | top-level or account | Message shown to the agent when outbound media is not a public `http(s)` URL (local path, buffer, etc.) |
 | `accounts` | object | — | top-level | Named account overrides keyed by account id |
 
@@ -242,11 +244,11 @@ Minimal install checklist:
 
 | Topic | Doc |
 |-------|-----|
-| Agent workspace (untrusted metadata) | [docs/technical/agent-context.md](docs/technical/agent-context.md) |
 | Outbound media (public URL `imeta`) | [docs/technical/outbound-media.md](docs/technical/outbound-media.md) |
+| Agent workspace (metadata + outbound media hints) | [docs/technical/agent-context.md](docs/technical/agent-context.md) |
 | Session-init conflict retries | [docs/technical/session-init-conflict.md](docs/technical/session-init-conflict.md) |
-| **Thread routing v1 (spec)** | [docs/technical/thread-routing-v1.md](docs/technical/thread-routing-v1.md) |
-| Thread routing roadmap (fork, cron, …) | [docs/technical/thread-routing-roadmap.md](docs/technical/thread-routing-roadmap.md) |
+| **Thread routing v1 (spec)** | [docs/technical/thread-routing-v1.md](docs/technical/thread-routing-v1.md) — client-initiated threads (implemented) |
+| Thread routing roadmap (fork, cron, …) | [docs/technical/thread-routing-roadmap.md](docs/technical/thread-routing-roadmap.md) — v1-fork/v2 options (platform vs agent tool) |
 
 ## Agent workspace setup
 

@@ -79,4 +79,29 @@ describe("resolveNip17Account reactionToggle", () => {
 
     expect(account.config.reactionToggle?.onReplyStart).toBe(true);
   });
+
+  it("deep-merges account threads with base", () => {
+    const account = resolveNip17Account({
+      cfg: makeCfg({
+        threads: {
+          enabled: true,
+          inheritFromParent: true,
+        },
+        accounts: {
+          "second-agent": {
+            privateKey: TEST_PRIVATE_KEY,
+            threads: {
+              enabled: false,
+            },
+          },
+        },
+      }),
+      accountId: "second-agent",
+    });
+
+    expect(account.config.threads).toEqual({
+      enabled: false,
+      inheritFromParent: true,
+    });
+  });
 });

@@ -50,6 +50,31 @@ describe("Nip17ConfigSchema reactionToggle", () => {
     }
   });
 
+  it("accepts threads config", () => {
+    const result = Nip17ConfigSchema.safeParse({
+      privateKey: "nsec1test",
+      threads: {
+        enabled: false,
+        inheritFromParent: true,
+      },
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.threads?.enabled).toBe(false);
+      expect(result.data.threads?.inheritFromParent).toBe(true);
+    }
+  });
+
+  it("rejects non-boolean threads values", () => {
+    const result = Nip17ConfigSchema.safeParse({
+      privateKey: "nsec1test",
+      threads: {
+        enabled: "no",
+      },
+    });
+    expect(result.success).toBe(false);
+  });
+
   it("rejects non-boolean reactionToggle values", () => {
     const result = Nip17ConfigSchema.safeParse({
       privateKey: "nsec1test",
