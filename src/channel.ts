@@ -28,6 +28,7 @@ import {
 } from "./types.js";
 import { prepareNonTextInboundMedia } from "./inbound-media-context.js";
 import { buildReplyParentStructuredContext } from "./inbound-parent-context.js";
+import { buildTranscriptionStructuredContext } from "./inbound-transcription-context.js";
 import {
   createReactionFirer,
   createReplyReactionHooks,
@@ -305,8 +306,12 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
           }
 
           const parentStructuredContext = buildReplyParentStructuredContext(parentContext);
+          const transcriptionStructuredContext = buildTranscriptionStructuredContext(
+            rumorMeta.tags,
+          );
           const mergedStructuredContext = [
             ...(routing.threadStructuredContext ?? []),
+            ...(transcriptionStructuredContext ?? []),
             ...(parentStructuredContext ?? []),
             ...(untrustedStructuredContext ?? []),
           ];

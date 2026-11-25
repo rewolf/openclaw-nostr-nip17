@@ -59,3 +59,21 @@ export function parseSubjectTag(tags: string[][] | undefined): string | undefine
 
   return undefined;
 }
+
+/**
+ * Source-only transcription provenance on the NIP-17 rumor.
+ * Version one recognizes `["transcription", "stt"]` only (no confidence field).
+ */
+export function parseTranscriptionTag(
+  tags: string[][] | undefined,
+): "stt" | undefined {
+  if (!tags) return undefined;
+
+  for (const tag of tags) {
+    if (tag[0] !== "transcription" || tag[1] == null) continue;
+    const source = String(tag[1]).trim().toLowerCase();
+    if (source === "stt") return "stt";
+  }
+
+  return undefined;
+}

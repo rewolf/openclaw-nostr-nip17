@@ -3,6 +3,7 @@ import {
   parseSubjectTag,
   parseThreadTag,
   parseThreadTagWithWarnings,
+  parseTranscriptionTag,
 } from "./tags.js";
 
 const VALID_UUID = "A1B2C3D4-E5F6-4123-89AB-EF1234567890";
@@ -56,5 +57,22 @@ describe("parseSubjectTag", () => {
   it("returns undefined when subject is missing or empty", () => {
     expect(parseSubjectTag([["p", "peer"]])).toBeUndefined();
     expect(parseSubjectTag([["subject", ""]])).toBeUndefined();
+  });
+});
+
+describe("parseTranscriptionTag", () => {
+  it("returns stt for a source-only transcription tag", () => {
+    expect(parseTranscriptionTag([["transcription", "stt"]])).toBe("stt");
+  });
+
+  it("is case-insensitive on the source value", () => {
+    expect(parseTranscriptionTag([["transcription", "STT"]])).toBe("stt");
+  });
+
+  it("returns undefined when the tag is missing or unrecognized", () => {
+    expect(parseTranscriptionTag(undefined)).toBeUndefined();
+    expect(parseTranscriptionTag([["p", "peer"]])).toBeUndefined();
+    expect(parseTranscriptionTag([["transcription", "whisper"]])).toBeUndefined();
+    expect(parseTranscriptionTag([["transcription", ""]])).toBeUndefined();
   });
 });

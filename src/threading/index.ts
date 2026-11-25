@@ -9,5 +9,6 @@ export {
   parseSubjectTag,
   parseThreadTag,
   parseThreadTagWithWarnings,
+  parseTranscriptionTag,
 } from "./tags.js";
 export type { InboundRumorMeta, ThreadRoutingOptions } from "./types.js";
