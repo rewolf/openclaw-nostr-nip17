@@ -1,0 +1,46 @@
+# Agent expression (kind 1178)
+
+Send-only current-mood publish for OpenClaw peers. On `set_expression` success the plugin gift-wraps an inner kind-**1178** rumor to the human chat peer and publishes outer kind **1059** (same NIP-17 mailbox pattern as DMs). There is **no** expression receive / agent-to-agent face sync in this plugin version.
+
+Household chat contract (Face panel ingest): Library `software/fambox/apps/nostr-chat/openclaw-agent-expression.md`.
+
+## Wire contract
+
+| Field | Value |
+|-------|--------|
+| Outer event | Kind **1059** gift wrap addressed to the human chat peer |
+| Inner kind | **1178** |
+| Inner `content` | Single closed-vocabulary string (no JSON object in v1) |
+| Inner `p` tag | Human recipient pubkey |
+| Optional tag | `["expression"]` for defensive routing |
+| Inner `created_at` | Wall-clock Unix seconds at publish time (chat LWW should prefer this over randomized outer wrap timestamps) |
+
+## Closed vocabulary (v1)
+
+`neutral`, `happy`, `thinking`, `focused`, `curious`, `amused`, `concerned`, `sleepy`
+
+Unknown / empty / non-string values **coerce to `neutral`** at the tool boundary. Published content never invents free-text mood.
+
+## `set_expression` tool
+
+Registered by this plugin (optional tool). Arguments:
+
+| Arg | Required | Meaning |
+|-----|----------|---------|
+| `expression` | yes | Mood string from the closed vocabulary |
+| `to` | no | Recipient npub/hex; defaults to active `nostr-nip17:direct:<pubkey>` session peer, else sole `allowFrom` pubkey |
+| `accountId` | no | NIP-17 account id (default account when omitted) |
+
+Dusty (or other agent) enablement of the tool in agent config remains a non-Lifecycle design note.
+
+## Logging
+
+- Success: info line with `rumorId` and `wrapId` (no plaintext mood at info).
+- Coercion: warn with normalized slug and `rumorId`.
+- Failure: error with account id and message.
+
+## Out of scope
+
+- Inbound kind-1178 handling
+- Cleartext replaceable mood kinds
+- Mapping kind-7 activity reactions into expressions

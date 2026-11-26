@@ -14,6 +14,11 @@ describe("normalizePubkey", () => {
     expect(normalizePubkey(upper)).toBe(HEX_PUBKEY);
   });
 
+  it("decodes npub to lowercase hex", () => {
+    const npub = pubkeyToNpub(HEX_PUBKEY);
+    expect(normalizePubkey(npub)).toBe(HEX_PUBKEY);
+  });
+
   it("rejects invalid hex length", () => {
     expect(() => normalizePubkey("abc")).toThrow(/64 hex/);
   });

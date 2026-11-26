@@ -18,6 +18,7 @@ Private DMs for [OpenClaw](https://github.com/openclaw/openclaw) via [Nostr](htt
 - **Kind 14 outbound media** — public `http(s)` URLs are sent as kind-14 `imeta` tags; local paths and inline buffers are rejected with optional agent guidance (`outboundMedia.localMediaGuidance`). Channel prompt hints + reply delivery strip leftover `MEDIA:` lines so local-path leaks fail with guidance instead of arriving as plain text.
 - **Agent `message` tool** — agents can send ad-hoc DMs with `action=send` (cross-channel or to any npub/hex pubkey); see [outbound media](./docs/technical/outbound-media.md)
 - **Reply coalescing** — mid-turn assistant `block`s are held and a real `final` replaces them; tool-progress DMs (`⚠️ 🛠️ Exec failed`, …) are not published. If the turn ends silent (`NO_REPLY`), held blocks flush as one DM. See [delivery](./docs/technical/delivery.md).
+- **Agent expression (`set_expression`)** — send-only gift-wrapped kind-**1178** mood rumors (closed vocabulary) published as kind **1059** to the human chat peer. See [agent expression](./docs/technical/agent-expression.md).
 
 ## Install
 
@@ -248,7 +249,9 @@ Minimal install checklist:
 |-------|-----|
 | Delivery (coalescing, publish failures) | [docs/technical/delivery.md](docs/technical/delivery.md) |
 | Outbound media (public URL `imeta`) | [docs/technical/outbound-media.md](docs/technical/outbound-media.md) |
+| Agent expression (kind 1178 gift-wrap) | [docs/technical/agent-expression.md](docs/technical/agent-expression.md) |
 | Agent workspace (metadata, STT provenance, outbound media hints) | [docs/technical/agent-context.md](docs/technical/agent-context.md) |
+| Change notes | [docs/technical/changes/](docs/technical/changes/) |
 | Topic minutes (durable thread notes) | [docs/technical/topic-minutes.md](docs/technical/topic-minutes.md) — optional skill + `topics/<thread_id>/` |
 | Session-init conflict retries | [docs/technical/session-init-conflict.md](docs/technical/session-init-conflict.md) |
 | **Thread routing v1 (spec)** | [docs/technical/thread-routing-v1.md](docs/technical/thread-routing-v1.md) — client-initiated threads (implemented) |
