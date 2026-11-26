@@ -249,6 +249,7 @@ Minimal install checklist:
 | Delivery (coalescing, publish failures) | [docs/technical/delivery.md](docs/technical/delivery.md) |
 | Outbound media (public URL `imeta`) | [docs/technical/outbound-media.md](docs/technical/outbound-media.md) |
 | Agent workspace (metadata, STT provenance, outbound media hints) | [docs/technical/agent-context.md](docs/technical/agent-context.md) |
+| Topic minutes (durable thread notes) | [docs/technical/topic-minutes.md](docs/technical/topic-minutes.md) — optional skill + `topics/<thread_id>/` |
 | Session-init conflict retries | [docs/technical/session-init-conflict.md](docs/technical/session-init-conflict.md) |
 | **Thread routing v1 (spec)** | [docs/technical/thread-routing-v1.md](docs/technical/thread-routing-v1.md) — client-initiated threads (implemented) |
 | Thread routing roadmap (fork, cron, …) | [docs/technical/thread-routing-roadmap.md](docs/technical/thread-routing-roadmap.md) — v1-fork/v2 options (platform vs agent tool) |
