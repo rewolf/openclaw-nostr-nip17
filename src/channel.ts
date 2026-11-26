@@ -361,8 +361,8 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
           // which the prefix template needs to interpolate {{model}} post-fallback.
           await runWithSessionConflictRetry({
             onRetry: (err) => ctx.log?.warn?.(`[${account.accountId}] ${err.message}`),
-            run: () =>
-              runtime.channel.reply.dispatchReplyWithBufferedBlockDispatcher({
+            run: async () => {
+              await runtime.channel.reply.dispatchReplyWithBufferedBlockDispatcher({
                 ctx: ctxPayload,
                 cfg,
                 dispatcherOptions: {
@@ -383,7 +383,10 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
                   onPlanUpdate: replyReactionHooks.onPlanUpdate,
                   onCompactionStart: replyReactionHooks.onCompactionStart,
                 },
-              }),
+              });
+              // OpenClaw may end the turn with NO_REPLY and never call deliver(final).
+              await deliver.flushHeldBlocks();
+            },
           });
         },
         onError: (error, context) => {

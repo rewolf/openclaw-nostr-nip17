@@ -17,6 +17,7 @@ Private DMs for [OpenClaw](https://github.com/openclaw/openclaw) via [Nostr](htt
 - **Kind 14 inbound media** — `imeta` attachments support public HTTPS URLs (NIP-92) and NIP-44 encrypted blobs; kind 15 remains AES-GCM encrypted files
 - **Kind 14 outbound media** — public `http(s)` URLs are sent as kind-14 `imeta` tags; local paths and inline buffers are rejected with optional agent guidance (`outboundMedia.localMediaGuidance`). Channel prompt hints + reply delivery strip leftover `MEDIA:` lines so local-path leaks fail with guidance instead of arriving as plain text.
 - **Agent `message` tool** — agents can send ad-hoc DMs with `action=send` (cross-channel or to any npub/hex pubkey); see [outbound media](./docs/technical/outbound-media.md)
+- **Reply coalescing** — mid-turn assistant `block`s are held and a real `final` replaces them; tool-progress DMs (`⚠️ 🛠️ Exec failed`, …) are not published. If the turn ends silent (`NO_REPLY`), held blocks flush as one DM. See [delivery](./docs/technical/delivery.md).
 
 ## Install
 
@@ -245,6 +246,7 @@ Minimal install checklist:
 
 | Topic | Doc |
 |-------|-----|
+| Delivery (coalescing, publish failures) | [docs/technical/delivery.md](docs/technical/delivery.md) |
 | Outbound media (public URL `imeta`) | [docs/technical/outbound-media.md](docs/technical/outbound-media.md) |
 | Agent workspace (metadata, STT provenance, outbound media hints) | [docs/technical/agent-context.md](docs/technical/agent-context.md) |
 | Session-init conflict retries | [docs/technical/session-init-conflict.md](docs/technical/session-init-conflict.md) |

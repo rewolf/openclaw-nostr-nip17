@@ -5,6 +5,9 @@ import {
   createNostrDeliverHandler,
   DELIVERY_FAILURE_NOTICE,
   formatDeliveryFailureNotice,
+  isSilentDeliverText,
+  mergeHeldDeliverChunks,
+  SILENT_REPLY_TOKEN,
 } from "./reply-delivery.js";
 
 describe("createInboundReplyFn", () => {
@@ -73,6 +76,28 @@ describe("createInboundReplyFn", () => {
   });
 });
 
+describe("silent / held-block helpers", () => {
+  it("treats empty and NO_REPLY as silent", () => {
+    expect(isSilentDeliverText("")).toBe(true);
+    expect(isSilentDeliverText("   ")).toBe(true);
+    expect(isSilentDeliverText(SILENT_REPLY_TOKEN)).toBe(true);
+    expect(isSilentDeliverText("hello")).toBe(false);
+  });
+
+  it("merges held chunks and drops consecutive duplicate text", () => {
+    expect(
+      mergeHeldDeliverChunks([
+        { text: "one", mediaUrls: ["https://cdn.example/a.png"] },
+        { text: "one", mediaUrls: ["https://cdn.example/a.png"] },
+        { text: "two", mediaUrls: ["https://cdn.example/b.png"] },
+      ]),
+    ).toEqual({
+      text: "one\n\ntwo",
+      mediaUrls: ["https://cdn.example/a.png", "https://cdn.example/b.png"],
+    });
+  });
+});
+
 describe("createNostrDeliverHandler", () => {
   const senderPubkey = "7b484f7b96960deffc0a42961cf1de90a43268d67accce9ec50a04e6b0092593";
   const accountId = "default";
@@ -106,7 +131,7 @@ describe("createNostrDeliverHandler", () => {
     expect(onDeliveryError.mock.calls[0][1]).toEqual({ kind: "final" });
   });
 
-  it("logs success with kind when replyFn resolves", async () => {
+  it("logs success with kind when a final replyFn resolves", async () => {
     const log = makeLog();
     const replyFn = vi.fn().mockResolvedValue(undefined);
 
@@ -117,12 +142,104 @@ describe("createNostrDeliverHandler", () => {
       senderPubkey,
     });
 
-    await deliver({ text: "hello" }, { kind: "block" });
+    await deliver({ text: "hello" }, { kind: "final" });
 
     expect(replyFn).toHaveBeenCalledWith("hello", {});
     expect(log.info).toHaveBeenCalledOnce();
-    expect(String(log.info.mock.calls[0][0])).toMatch(/block/i);
+    expect(String(log.info.mock.calls[0][0])).toMatch(/final/i);
     expect(String(log.info.mock.calls[0][0])).toContain(senderPubkey.slice(0, 8));
+  });
+
+  it("drops tool progress instead of sending a DM", async () => {
+    const log = makeLog();
+    const replyFn = vi.fn();
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      log,
+      accountId,
+      senderPubkey,
+    });
+
+    await deliver(
+      { text: "⚠️ 🛠️ Exec failed: which yt-dlp" },
+      { kind: "tool" },
+    );
+
+    expect(replyFn).not.toHaveBeenCalled();
+    expect(String(log.info.mock.calls[0][0])).toMatch(/skipped tool/i);
+  });
+
+  it("holds mid-turn blocks and sends only the final", async () => {
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      accountId,
+      senderPubkey,
+    });
+
+    await deliver(
+      { text: "1. Let me check if the pages have transcripts:" },
+      { kind: "block" },
+    );
+    await deliver({ text: "1. Yes\n2. Done\n3. Reverted\n4. Cool" }, { kind: "final" });
+
+    expect(replyFn).toHaveBeenCalledOnce();
+    expect(replyFn).toHaveBeenCalledWith("1. Yes\n2. Done\n3. Reverted\n4. Cool", {});
+  });
+
+  it("flushes held blocks as one DM when the final is silent", async () => {
+    const log = makeLog();
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      log,
+      accountId,
+      senderPubkey,
+    });
+
+    await deliver({ text: "Let me check the pages:" }, { kind: "block" });
+    await deliver({ text: "Still looking…" }, { kind: "block" });
+    await deliver({ text: SILENT_REPLY_TOKEN }, { kind: "final" });
+
+    expect(replyFn).toHaveBeenCalledOnce();
+    expect(replyFn).toHaveBeenCalledWith(
+      "Let me check the pages:\n\nStill looking…",
+      {},
+    );
+    expect(String(log.info.mock.calls[0][0])).toMatch(/held-blocks/i);
+  });
+
+  it("flushes held blocks after dispatch when no final is delivered", async () => {
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      accountId,
+      senderPubkey,
+    });
+
+    await deliver({ text: "Working on it…" }, { kind: "block" });
+    expect(replyFn).not.toHaveBeenCalled();
+
+    await deliver.flushHeldBlocks();
+
+    expect(replyFn).toHaveBeenCalledOnce();
+    expect(replyFn).toHaveBeenCalledWith("Working on it…", {});
+  });
+
+  it("does not flush held blocks after a visible final already sent", async () => {
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      accountId,
+      senderPubkey,
+    });
+
+    await deliver({ text: "prologue" }, { kind: "block" });
+    await deliver({ text: "the answer" }, { kind: "final" });
+    await deliver.flushHeldBlocks();
+
+    expect(replyFn).toHaveBeenCalledOnce();
+    expect(replyFn).toHaveBeenCalledWith("the answer", {});
   });
 
   it("skips replyFn for empty text", async () => {

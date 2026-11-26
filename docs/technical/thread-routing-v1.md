@@ -208,7 +208,7 @@ For each inbound kind 14 / 15 rumor from an allowed peer:
 5. Build inbound context with SessionKey: sessionKey
    Optionally set MessageThreadId: threadId for OpenClaw delivery metadata.
 
-6. dispatchReplyWithBufferedBlockDispatcher(ctx, …)
+6. dispatchReplyWithBufferedBlockDispatcher(ctx, …) — plugin `deliver` holds `block`s, drops `tool` progress, and publishes `final` (see [delivery](./delivery.md))
 ```
 
 ### 5.2 Outbound (plugin)
