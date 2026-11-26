@@ -24,7 +24,7 @@ export const nip17OutboundAdapter: ChannelOutboundAdapter = {
     const aid = accountId ?? DEFAULT_ACCOUNT_ID;
     const bus = await ensureActiveBus(aid);
     const tableMode = core.channel.text.resolveMarkdownTableMode({
-      cfg: core.config.loadConfig(),
+      cfg: core.config.current({ clone: true }),
       channel: "nostr-nip17",
       accountId: aid,
     });
@@ -44,7 +44,10 @@ export const nip17OutboundAdapter: ChannelOutboundAdapter = {
   sendMedia: async ({ to, text, mediaUrl, accountId, threadId }) => {
     const core = getNip17Runtime();
     const aid = accountId ?? DEFAULT_ACCOUNT_ID;
-    const account = resolveNip17Account({ cfg: core.config.loadConfig(), accountId: aid });
+    const account = resolveNip17Account({
+      cfg: core.config.current({ clone: true }),
+      accountId: aid,
+    });
     const localMediaGuidance = account.config.outboundMedia?.localMediaGuidance;
     const bus = await ensureActiveBus(aid);
     const normalizedTo = normalizePubkey(to);

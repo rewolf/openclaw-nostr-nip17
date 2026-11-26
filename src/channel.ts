@@ -1,6 +1,8 @@
 import { type ChannelPlugin, DEFAULT_ACCOUNT_ID, buildChannelConfigSchema, formatPairingApproveHint } from "openclaw/plugin-sdk/core";
-import { createReplyPrefixOptions } from "openclaw/plugin-sdk/channel-runtime";
-import { createChannelMessageAdapterFromOutbound } from "openclaw/plugin-sdk/channel-outbound";
+import {
+  createChannelMessageAdapterFromOutbound,
+  createReplyPrefixOptions,
+} from "openclaw/plugin-sdk/channel-outbound";
 import { collectStatusIssuesFromLastError, createDefaultChannelRuntimeState } from "openclaw/plugin-sdk/channel-status";
 import {
   deleteActiveNip17Bus,
@@ -200,7 +202,7 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
           // sees something even when the reply pipeline short-circuits.
           reactionFirer.fireIfEnabled("receipt", RECEIPT_EMOJI);
 
-          const cfg = runtime.config.loadConfig();
+          const cfg = runtime.config.current({ clone: true });
 
           // Resolve agent route for this channel
           let route = runtime.channel.routing.resolveAgentRoute({

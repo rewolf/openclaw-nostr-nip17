@@ -22,7 +22,7 @@ export async function ensureActiveBus(accountId: string): Promise<Nip17BusHandle
   if (existing) return existing;
 
   const runtime = getNip17Runtime();
-  const cfg = runtime.config.loadConfig();
+  const cfg = runtime.config.current({ clone: true });
   const account = resolveNip17Account({ cfg, accountId });
   if (!account.configured) {
     throw new Error(`NIP-17 account ${accountId} is not configured`);
