@@ -4,31 +4,40 @@
 
 On successful `set_expression`, the nostr-nip17 plugin gift-wraps an inner kind-**1178** rumor (closed vocabulary string as `content`) to the human chat peer and publishes outer kind **1059** on the household relay. Version one is **send-only** — no expression receive path.
 
+## What shipped
+
+| Piece | Location |
+|-------|----------|
+| Closed vocabulary + coerce-to-`neutral` | `src/expression-vocabulary.ts` |
+| Kind-1178 rumor builder (`p` + optional `expression` tag, wall-clock `created_at`) | `src/expression-rumor.ts` |
+| Bus `sendExpression` via existing NIP-59 publish path; returns `rumorId` / `wrapId` | `src/nip17-bus.ts` |
+| Recipient resolution (`to` → session peer → sole `allowFrom`) | `src/expression-peer.ts` |
+| Optional `set_expression` agent tool + register on plugin load | `src/set-expression-tool.ts`, `index.ts` |
+| Docs | `docs/technical/agent-expression.md`, README links |
+| Tests | vocabulary, peer resolve, rumor tags, gift-wrap unwrap harness |
+
+Also fixed `normalizePubkey` for current `nostr-tools` where `nip19.decode` returns a hex string (not only `Uint8Array`), so npub `allowFrom` / `to` values resolve correctly.
+
 ## Acceptance mapping
 
-| Criterion | Approach |
-|-----------|----------|
-| Kind 1178 inner rumor, string content | `buildExpressionRumor` + bus `sendExpression` |
-| Gift-wrap to human peer, kind 1059 | Reuse existing NIP-59 `publishWrappedRumor` path |
-| `p` tag + optional `expression` tag | Built into rumor tags |
-| Unknown vocabulary → reject or `neutral` | Coerce to `neutral` at tool boundary |
-| Closed v1 vocabulary | `neutral`, `happy`, `thinking`, `focused`, `curious`, `amused`, `concerned`, `sleepy` |
-| Log success/failure with rumor/wrap ids | Info/error logs; no plaintext mood at info |
-| Unwrap harness test | Fixture wrap → unwrap yields kind 1178 + content |
-| Send-only | No inbound kind-1178 handling in this story |
-| Docs | `docs/technical/agent-expression.md` + README link |
+| Criterion | Status |
+|-----------|--------|
+| Kind 1178 inner rumor, string content | Done |
+| Gift-wrap to human peer, kind 1059 | Done (`sendExpression` / `publishWrappedRumor`) |
+| `p` tag + optional `expression` tag | Done (tag included by default) |
+| Unknown vocabulary → `neutral` | Done at tool / builder boundary |
+| Closed v1 vocabulary (8 strings) | Done |
+| Log success/failure with rumor/wrap ids | Done (info/error; mood not dumped at info) |
+| Unwrap harness test | Done (`expression-rumor.test.ts`) |
+| Send-only | Done (no inbound kind-1178 handler) |
+| Docs | Done |
 
 ## Design notes
 
-- **Inner `created_at`:** wall-clock seconds (`Math.floor(Date.now()/1000)`) so chat LWW can trust the rumor timestamp (outer wrap timestamps remain NIP-59 randomized).
-- **Recipient:** tool `to` (npub/hex), else peer hex from `nostr-nip17:direct:<pubkey>` session key, else sole `allowFrom` entry when it is a pubkey.
-- **Tool registration:** plugin `api.registerTool` exposes `set_expression`. Dusty agent enablement stays a non-Lifecycle design note.
-- **Guidance:** Library SECURITY consulted — keep gift-wrap privacy; no new public exposure or grants. UI guidance N/A (no chat HUD in this binding).
-
-## Hard-to-test / mitigation
-
-- Live relay publish needs a running gateway + LAN relay; covered by unit wrap/unwrap harness and shared publish-retry paths already tested for DMs/reactions.
+- **Inner `created_at`:** wall-clock seconds so chat LWW can trust the rumor timestamp.
+- **Guidance:** Library SECURITY consulted — gift-wrap privacy retained; no new public exposure or grants. UI guidance N/A for this binding.
+- **Hard-to-test:** Live LAN relay publish remains manual; unit harness covers wrap/unwrap contract. Publish retry path is shared with DMs.
 
 ## Status
 
-Planned — implementation in progress.
+Shipped on `feature/todo-3621`.

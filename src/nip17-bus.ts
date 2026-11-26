@@ -43,8 +43,14 @@ import {
   type ParentContext,
 } from "./inbound-parent-context.js";
 import { retryRelayPublishes } from "./publish-retry.js";
+import { buildExpressionRumorTemplate } from "./expression-rumor.js";
 
 export const DEFAULT_RELAYS = ["wss://relay.damus.io", "wss://nos.lol"];
+
+export interface WrappedPublishResult {
+  rumorId: string;
+  wrapId: string;
+}
 
 export { DEFAULT_PUBLISH_DISCOVERY_RELAYS as DEFAULT_DISCOVERY_RELAYS } from "./discovery-relays.js";
 
@@ -108,6 +114,10 @@ export interface Nip17BusHandle {
   publicKey: string;
   sendDm: (toPubkey: string, text: string, options?: Nip17SendDmOptions) => Promise<void>;
   sendReaction: (toPubkey: string, rumorId: string, emoji: string) => Promise<void>;
+  sendExpression: (
+    toPubkey: string,
+    expression: string,
+  ) => Promise<WrappedPublishResult & { expression: string; coerced: boolean }>;
 }
 
 // ============================================================================
@@ -137,7 +147,14 @@ export function normalizePubkey(input: string): string {
   if (trimmed.startsWith("npub1")) {
     const decoded = nip19.decode(trimmed);
     if (decoded.type !== "npub") throw new Error("Invalid npub key");
-    return Array.from(decoded.data as unknown as Uint8Array)
+    // nostr-tools may return hex string or Uint8Array depending on version.
+    if (typeof decoded.data === "string") {
+      if (!/^[0-9a-fA-F]{64}$/.test(decoded.data)) {
+        throw new Error("Invalid npub key payload");
+      }
+      return decoded.data.toLowerCase();
+    }
+    return Array.from(decoded.data as Uint8Array)
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");
   }
@@ -607,6 +624,23 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
     );
   };
 
+  const sendExpression = async (
+    toPubkey: string,
+    expression: string,
+  ): Promise<WrappedPublishResult & { expression: string; coerced: boolean }> => {
+    return sendNip17Expression(
+      pool,
+      sk,
+      toPubkey,
+      expression,
+      relays,
+      trustedRelays,
+      discoveryRelaysOption,
+      rumorCache,
+      onError,
+    );
+  };
+
   return {
     close: () => {
       closed = true;
@@ -619,6 +653,7 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
     publicKey: pk,
     sendDm,
     sendReaction,
+    sendExpression,
   };
 }
 
@@ -636,7 +671,7 @@ async function publishWrappedRumor(
   discoveryRelaysOption: string[] | undefined,
   rumorCache: ReturnType<typeof createRumorCache>,
   onError?: (error: Error, context: string) => void,
-): Promise<void> {
+): Promise<WrappedPublishResult> {
   const pk = getPublicKey(sk);
 
   // NIP-42 auth signer — only signs for relays in our config to prevent privacy leaks.
@@ -721,6 +756,11 @@ async function publishWrappedRumor(
     onError?.(toError(err), "publish");
     throw err;
   }
+
+  return {
+    rumorId: rumor.id,
+    wrapId: wrapForRecipient.id,
+  };
 }
 
 async function publishEventToRelay(
@@ -808,4 +848,38 @@ async function sendNip17Reaction(
     rumorCache,
     onError,
   );
+}
+
+async function sendNip17Expression(
+  pool: SimplePool,
+  sk: Uint8Array,
+  toPubkey: string,
+  expression: string,
+  relays: string[],
+  trustedRelays: Set<string>,
+  discoveryRelaysOption: string[] | undefined,
+  rumorCache: ReturnType<typeof createRumorCache>,
+  onError?: (error: Error, context: string) => void,
+): Promise<WrappedPublishResult & { expression: string; coerced: boolean }> {
+  const recipient = normalizePubkey(toPubkey);
+  const { template, expression: normalized, coerced } = buildExpressionRumorTemplate({
+    expression,
+    recipientPubkey: recipient,
+  });
+  const published = await publishWrappedRumor(
+    pool,
+    sk,
+    recipient,
+    template,
+    relays,
+    trustedRelays,
+    discoveryRelaysOption,
+    rumorCache,
+    onError,
+  );
+  return {
+    ...published,
+    expression: normalized,
+    coerced,
+  };
 }
