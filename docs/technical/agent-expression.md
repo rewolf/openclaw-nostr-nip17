@@ -31,7 +31,19 @@ Registered by this plugin (optional tool). Arguments:
 | `to` | no | Recipient npub/hex; defaults to active `nostr-nip17:direct:<pubkey>` session peer, else sole `allowFrom` pubkey |
 | `accountId` | no | NIP-17 account id (default account when omitted) |
 
-Dusty (or other agent) enablement of the tool in agent config remains a non-Lifecycle design note.
+### Enabling the tool
+
+`set_expression` is an **optional** tool (declared in `openclaw.plugin.json` under `contracts.tools` and `toolMetadata.set_expression.optional`). It is hidden from the model until allowlisted, either globally or per agent:
+
+```json5
+{
+  agents: { entries: { main: { tools: { alsoAllow: ["set_expression"] } } } },
+}
+```
+
+The tool imports `typebox` at runtime, so it is a pinned `dependencies` entry matching the OpenClaw host version. Rebuild (`npm run build`) and restart the gateway after changes.
+
+Pair the tool with a workspace skill that tells the agent when to change mood (see the closed vocabulary above); the plugin's `promptGuidance` only covers the mechanics.
 
 ## Logging
 

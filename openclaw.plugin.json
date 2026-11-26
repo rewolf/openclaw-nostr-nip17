@@ -1,6 +1,14 @@
 {
   "id": "nostr-nip17",
   "channels": ["nostr-nip17"],
+  "contracts": {
+    "tools": ["set_expression"]
+  },
+  "toolMetadata": {
+    "set_expression": {
+      "optional": true
+    }
+  },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
