@@ -31,6 +31,8 @@ Registered by this plugin (optional tool). Arguments:
 | `to` | no | Recipient npub/hex; defaults to active `nostr-nip17:direct:<pubkey>` session peer, else sole `allowFrom` pubkey |
 | `accountId` | no | NIP-17 account id (default account when omitted) |
 
+`accountId` does **not** follow the session's account: an agent bound to a non-default account (for example Emma on `ahirunrun`) must pass its own `accountId`, or the mood is sent from the default account's key and appears as that agent's face. Tell such agents to always include it in their `set-expression` skill.
+
 ### Enabling the tool
 
 `set_expression` is an **optional** tool (declared in `openclaw.plugin.json` under `contracts.tools` and `toolMetadata.set_expression.optional`). It is hidden from the model until allowlisted, either globally or per agent:
@@ -38,6 +40,14 @@ Registered by this plugin (optional tool). Arguments:
 ```json5
 {
   agents: { entries: { main: { tools: { alsoAllow: ["set_expression"] } } } },
+}
+```
+
+`allow` only narrows the base `tools.profile` (for example `coding`), so listing `set_expression` in an agent's `allow` is not enough under a restricted profile, and `allow` and `alsoAllow` cannot be combined in one scope. For an agent with a strict `allow` list, give it `profile: "full"` so the allowlist alone decides:
+
+```json5
+{
+  agents: { entries: { "wife-assistant": { tools: { profile: "full", allow: ["read", "exec", "message", "set_expression" /* … */] } } } },
 }
 ```
 
