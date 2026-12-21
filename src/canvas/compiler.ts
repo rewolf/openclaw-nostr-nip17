@@ -142,6 +142,38 @@ export async function withTimeout<T>(
   }
 }
 
+/** Message for an import the bundler refuses; names the specifier but never reads or echoes its target. */
+export function disallowedImportMessage(specifier: string): string {
+  return (
+    `Import "${specifier}" is not allowed in a canvas. A canvas is one self-contained file that may only import ` +
+    `${CANVAS_EXTERNALS.map((name) => `"${name}"`).join(", ")}; inline anything else into the file.`
+  );
+}
+
+/**
+ * esbuild plugin that confines the bundle to the staged entry plus {@link CANVAS_EXTERNALS}.
+ * Every other specifier (absolute, `../`, `file:`, bare package) is rejected before esbuild
+ * touches the filesystem, so no host file can be inlined into the uploaded bundle. This is the
+ * authoritative gate; the typecheck alone can be bypassed with `// @ts-ignore`.
+ */
+export function canvasConfinementPlugin(sourcePath: string): import("esbuild").Plugin {
+  const entry = path.resolve(sourcePath);
+  const externals = new Set<string>(CANVAS_EXTERNALS);
+  return {
+    name: "canvas-confinement",
+    setup(build) {
+      build.onResolve({ filter: /.*/ }, (args) => {
+        if (args.kind === "entry-point") {
+          if (path.resolve(args.path) === entry) return undefined;
+          return { errors: [{ text: disallowedImportMessage(args.path) }] };
+        }
+        if (externals.has(args.path)) return { path: args.path, external: true };
+        return { errors: [{ text: disallowedImportMessage(args.path) }] };
+      });
+    },
+  };
+}
+
 async function bundle(stageDir: string, sourcePath: string, timeoutMs: number): Promise<Buffer> {
   const esbuild = await import("esbuild");
   const context = await esbuild.context({
@@ -154,6 +186,7 @@ async function bundle(stageDir: string, sourcePath: string, timeoutMs: number): 
     platform: "browser",
     target: "es2022",
     external: [...CANVAS_EXTERNALS],
+    plugins: [canvasConfinementPlugin(sourcePath)],
     write: false,
     logLevel: "silent",
   });
@@ -189,6 +222,9 @@ async function bundle(stageDir: string, sourcePath: string, timeoutMs: number): 
  * semantics, then bundle to CommonJS with esbuild. Aborts (throws) before bundling on type
  * errors so nothing is ever uploaded for a canvas that does not compile.
  *
+ * The bundle is confined to the staged entry and {@link CANVAS_EXTERNALS} by
+ * {@link canvasConfinementPlugin}; any other import fails the `bundle` phase.
+ *
  * Each call stages into its own `<stagingDir>/<canvasId>-XXXXXX/` directory, so concurrent
  * publishes of the same `canvasId` never share files. The directory is removed on failure;
  * on success the caller invokes `cleanup()` once the bytes have been uploaded.
@@ -211,7 +247,8 @@ export async function compileCanvas(params: {
   const timeoutMs = params.timeoutMs ?? DEFAULT_CANVAS_COMPILE_TIMEOUT_MS;
 
   const stagingRoot = path.resolve(params.stagingDir);
-  await mkdir(stagingRoot, { recursive: true });
+  // Owner-only: compiled sources and bundles must not be readable by other local users.
+  await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
   const stageDir = await mkdtemp(path.join(stagingRoot, `${canvasId}-`));
   const cleanup = () => rm(stageDir, { recursive: true, force: true });
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -249,5 +249,27 @@ describe("readCanvasSource", () => {
     await expect(readCanvasSource({ sourcePath: path.join(dir, "missing.canvas.tsx") })).rejects.toThrow(
       /Could not read/,
     );
+  });
+
+  it("follows a symlink only when it resolves to a .canvas.tsx file", async () => {
+    const real = path.join(dir, "real.canvas.tsx");
+    await writeFile(real, "const c = 3");
+    const okLink = path.join(dir, "link.canvas.tsx");
+    await symlink(real, okLink);
+    expect(await readCanvasSource({ sourcePath: okLink })).toBe("const c = 3");
+
+    const secret = path.join(dir, "secret.json");
+    await writeFile(secret, '{"token":"hunter2"}');
+    const evilLink = path.join(dir, "evil.canvas.tsx");
+    await symlink(secret, evilLink);
+    const err = await readCanvasSource({ sourcePath: evilLink }).catch((e) => e);
+    expect(err.message).toMatch(/not a \.canvas\.tsx file/);
+    expect(err.message).not.toContain("hunter2");
+  });
+
+  it("rejects a .canvas.tsx path that is a directory", async () => {
+    const asDir = path.join(dir, "dir.canvas.tsx");
+    await mkdir(asDir);
+    await expect(readCanvasSource({ sourcePath: asDir })).rejects.toThrow(/not a regular file/);
   });
 });

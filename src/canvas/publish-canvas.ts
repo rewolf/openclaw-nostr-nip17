@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import type { WrappedPublishResult } from "../nip17-bus.js";
 import { extractThreadFromSessionKey } from "../threading/session-route.js";
 import { normalizeCanvasId } from "./canvas-id.js";
@@ -88,7 +88,15 @@ export async function readCanvasSource(params: { source?: string; sourcePath?: s
     throw new Error(`sourcePath must be a .canvas.tsx file, got "${sourcePath}"`);
   }
   try {
-    return await readFile(sourcePath, "utf8");
+    // Resolve symlinks first: `x.canvas.tsx -> /etc/passwd` must not be read as canvas source.
+    const resolved = await realpath(sourcePath);
+    if (!resolved.endsWith(".canvas.tsx")) {
+      throw new Error(`it resolves to "${resolved}", which is not a .canvas.tsx file (symlinks must point at one)`);
+    }
+    if (!(await stat(resolved)).isFile()) {
+      throw new Error(`it resolves to "${resolved}", which is not a regular file`);
+    }
+    return await readFile(resolved, "utf8");
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     throw new Error(`Could not read canvas sourcePath ${sourcePath}: ${reason}`);

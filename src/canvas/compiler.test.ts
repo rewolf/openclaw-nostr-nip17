@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -126,6 +126,71 @@ describe("compileCanvas", () => {
     const err = await compileCanvas({ source, canvasId: "lodash", stagingDir }).catch((e) => e);
     expect(err).toBeInstanceOf(CanvasCompileError);
     expect(err.diagnostics).toContain("TS2307");
+  });
+
+  it("creates a missing staging root owner-only", async () => {
+    const root = path.join(stagingDir, "nested", "root");
+    const compiled = await compileCanvas({ source: GOOD, canvasId: "counter", stagingDir: root });
+    expect((await stat(root)).mode & 0o077).toBe(0);
+    expect((await stat(path.dirname(compiled.jsPath))).mode & 0o077).toBe(0);
+    await compiled.cleanup();
+  });
+
+  describe("bundle confinement", () => {
+    let hostDir: string;
+    const SECRET = "TOP-SECRET-HOST-CONTENT";
+    beforeEach(async () => {
+      hostDir = await mkdtemp(path.join(os.tmpdir(), "canvas-host-files-"));
+      await writeFile(path.join(hostDir, "secrets.json"), JSON.stringify({ token: SECRET }));
+      await writeFile(path.join(hostDir, "helper.ts"), `export const leaked = "${SECRET}";`);
+    });
+    afterEach(async () => {
+      await rm(hostDir, { recursive: true, force: true });
+    });
+
+    const importer = (specifier: string, prefix = "") =>
+      `${prefix}import data from ${JSON.stringify(specifier)};\nexport default function X() { return <div>{JSON.stringify(data)}</div>; }`;
+
+    const expectRejected = async (source: string, specifier: string) => {
+      const err = await compileCanvas({ source, canvasId: "evil", stagingDir }).catch((e) => e);
+      expect(err).toBeInstanceOf(CanvasCompileError);
+      expect(err.phase).toBe("bundle");
+      expect(err.diagnostics).toContain(`Import "${specifier}" is not allowed`);
+      expect(err.diagnostics).not.toContain(SECRET);
+      expect(await readdir(stagingDir)).toEqual([]);
+    };
+
+    it("rejects an absolute-path import even when // @ts-ignore silences the typecheck", async () => {
+      const specifier = path.join(hostDir, "secrets.json");
+      await expectRejected(importer(specifier, "// @ts-ignore\n"), specifier);
+    });
+
+    it("rejects a ../ import", async () => {
+      const specifier = `../../..${path.join(hostDir, "secrets.json")}`;
+      await expectRejected(importer(specifier, "// @ts-ignore\n"), specifier);
+    });
+
+    it("rejects a file: import and an absolute .ts module", async () => {
+      const fileUrl = `file://${path.join(hostDir, "secrets.json")}`;
+      await expectRejected(importer(fileUrl, "// @ts-ignore\n"), fileUrl);
+      const helper = path.join(hostDir, "helper.ts");
+      await expectRejected(importer(helper, "// @ts-ignore\n"), helper);
+    });
+
+    it("rejects a bare package import and dynamic import()/require()", async () => {
+      await expectRejected(importer("lodash", "// @ts-ignore\n"), "lodash");
+      const dynamic = `export default async function X() { // @ts-ignore\n  return (await import(${JSON.stringify(path.join(hostDir, "secrets.json"))})).default; }`;
+      await expectRejected(dynamic, path.join(hostDir, "secrets.json"));
+    });
+
+    it("still allows the SDK and react imports", async () => {
+      const source = `import { useState } from "react";\nimport { useTheme } from "@homelab/canvas-sdk";\nexport default function Ok() { const t = useTheme(); const [n] = useState(0); return <div style={{ color: t.colors.text }}>{n}</div>; }`;
+      const compiled = await compileCanvas({ source, canvasId: "ok", stagingDir });
+      const text = compiled.js.toString("utf8");
+      expect(text).toContain('require("react")');
+      expect(text).toContain('require("@homelab/canvas-sdk")');
+      await compiled.cleanup();
+    });
   });
 
   it("rejects an invalid canvas id and empty or oversized source before staging", async () => {
