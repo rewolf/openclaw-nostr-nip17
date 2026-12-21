@@ -20,6 +20,8 @@ Private DMs for [OpenClaw](https://github.com/openclaw/openclaw) via [Nostr](htt
 - **Reply coalescing** — mid-turn assistant `block`s are held and a real `final` replaces them; tool-progress DMs (`⚠️ 🛠️ Exec failed`, …) are not published. If the turn ends silent (`NO_REPLY`), held blocks flush as one DM. See [delivery](./docs/technical/delivery.md).
 - **Agent expression (`set_expression`)** — send-only gift-wrapped kind-**1178** mood rumors (closed vocabulary) published as kind **1059** to the human chat peer. See [agent expression](./docs/technical/agent-expression.md).
 
+- **Canvases (`publish_canvas`)** — send-only interactive React views: the host typechecks and bundles one `.canvas.tsx`, uploads it as a private Fambox Sharing share for the recipient, and publishes a gift-wrapped kind-**1179** pointer. See [canvases](./docs/technical/canvases.md).
+
 ## Install
 
 ```bash
@@ -250,6 +252,7 @@ Minimal install checklist:
 | Delivery (coalescing, publish failures) | [docs/technical/delivery.md](docs/technical/delivery.md) |
 | Outbound media (public URL `imeta`) | [docs/technical/outbound-media.md](docs/technical/outbound-media.md) |
 | Agent expression (kind 1178 gift-wrap) | [docs/technical/agent-expression.md](docs/technical/agent-expression.md) |
+| Canvases (kind 1179 gift-wrap, `publish_canvas`, SDK) | [docs/technical/canvases.md](docs/technical/canvases.md) — agent skill: [skills/publish-canvas/SKILL.md](skills/publish-canvas/SKILL.md) |
 | Agent workspace (metadata, STT provenance, outbound media hints) | [docs/technical/agent-context.md](docs/technical/agent-context.md) |
 | Change notes | [docs/technical/changes/](docs/technical/changes/) |
 | Topic minutes (durable thread notes) | [docs/technical/topic-minutes.md](docs/technical/topic-minutes.md) — optional skill + `topics/<thread_id>/` |
