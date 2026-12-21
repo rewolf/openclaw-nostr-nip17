@@ -137,7 +137,7 @@ The viewer supplies the runtime for these exports, plus `react` and `react/jsx-r
 | `recipient` | Fambox username resolved from `recipientUsers` |
 | `userId`, `fileName`, `shareName` | uploader id (compat only; Sharing takes ownership from the bearer), file name, canvas title |
 
-The response's `rawResourceUrl` (TODO-3719; filename-suffixed `/raw`) becomes the rumor `url`, after the [origin check](#rawresourceurl-origin-check). If Sharing returns no `rawResourceUrl`, publishing fails (check `SHARE_PUBLIC_BASE_URL` on the Sharing service). The recipient's viewer fetches the bytes with the recipient's own session; the share is not readable by anyone else.
+The response's `rawResourceUrl` (TODO-3719; filename-suffixed `/raw`) becomes the rumor `url`, after the [origin check](#rawresourceurl-origin-check), and in its normalized form (see below). If Sharing returns no `rawResourceUrl`, publishing fails (check `SHARE_PUBLIC_BASE_URL` on the Sharing service). The recipient's viewer fetches the bytes with the recipient's own session; the share is not readable by anyone else.
 
 ### `rawResourceUrl` origin check
 
@@ -146,6 +146,8 @@ The pointer is what the recipient's viewer fetches, so before the kind-1179 rumo
 - its **origin** (scheme, host, port) must equal the origin of `sharingBaseUrl`, **or** be listed in `canvas.allowedRawOrigins` (origins such as `https://sharing.fambox`; the list *extends* the same-origin default and never replaces it);
 - both `http:` and `https:` are accepted (LAN-only households); any other scheme is rejected;
 - a URL with credentials (`user:pw@host`) is rejected.
+
+**The validated string is the published string (TODO-3728).** The check parses the URL with WHATWG `URL` and the plugin publishes that parse's normalized `href`, not the string Sharing returned, in the rumor `url` tag and in the tool result's `url`. WHATWG strips tab/newline characters, converts backslashes to slashes and lowercases the host, so a consumer that does not follow WHATWG parsing cannot read a different URL than the one that was checked. A well-formed `rawResourceUrl` is unchanged.
 
 A violation aborts **before** the rumor is published, with an error naming the offending origin and the `canvas.allowedRawOrigins` setting to change (the full URL is not echoed because its path carries the share token). The private share that was already uploaded is **not deleted**: it is recipient-targeted and expires with its TTL (default 7 days). A warning is logged and the failing stage is `url-check`.
 
@@ -162,7 +164,7 @@ Outer event: kind **1059** gift wrap to the recipient (plus a self-copy, like ev
 | `["p", pubkey]` | recipient |
 | `["d", canvasId]` | stable id, lowercase slug or UUID (1-64 chars) |
 | `["title", title]` | display title (max 120 chars) |
-| `["url", rawResourceUrl]` | http(s) URL of the private bundle |
+| `["url", rawResourceUrl]` | normalized (WHATWG `href`) http(s) URL of the private bundle |
 | `["x", sha256]` | SHA-256 hex of the exact bundle bytes |
 | `["format", "tsx-cjs-v1"]` | bundle format |
 | `["expiration", unixSec]` | the tool sets it to the share expiry (upload time + `ttlMinutes`) |
@@ -199,7 +201,7 @@ Optional `canvas` block on the channel config and/or per account (account values
 | Key | Meaning |
 |-----|---------|
 | `allowedRawOrigins` | Optional `string[]` of origins (`http(s)://host[:port]`, no path, no credentials) that the `rawResourceUrl` returned by Sharing may use **in addition to** the `sharingBaseUrl` origin. Entries are normalized (`https://Sharing.Fambox/` becomes `https://sharing.fambox`); an invalid entry fails with the exact key. Per-account values replace the base list as a whole. |
-| `sourceRoots` | Optional `string[]` of **absolute** directories. When set, a `publish_canvas` `sourcePath` must lie inside one of them, compared after `realpath` on both sides so a symlink cannot escape. Unset: no restriction (unchanged). `[]` allows no `sourcePath` at all (inline `source` only). Roots that do not exist match nothing. Inline `source` is never affected. |
+| `sourceRoots` | Optional `string[]` of **absolute** directories. When set, a `publish_canvas` `sourcePath` must lie inside one of them, compared after `realpath` on both sides so a symlink cannot escape. Unset: no restriction (unchanged). The check runs right after `realpath` and before any other error that would name the resolved path, and its error names only the configured roots (and the path you supplied), never the resolved target of an out-of-root symlink. `[]` allows no `sourcePath` at all (inline `source` only). Roots that do not exist match nothing. Inline `source` is never affected. |
 | `stagingDir` | See [Staging root](#staging-root): must be a real directory you own with mode `0700` if it already exists. |
 
 ### Sensitive keys
@@ -219,14 +221,14 @@ Optional tool, declared in `openclaw.plugin.json` (`contracts.tools`, `toolMetad
 |-----|----------|---------|
 | `canvasId` | yes | stable id (`d` tag) |
 | `title` | yes | display title |
-| `sourcePath` / `source` | exactly one | path to a `.canvas.tsx` on the host, or inline TSX. The path is resolved with `realpath` and must resolve to a regular file ending in `.canvas.tsx` (a symlink to any other file is rejected) of at most 256 KiB (checked with `stat` before the file is read). Unless `canvas.sourceRoots` is set it may point anywhere the plugin process can read, so either set `sourceRoots` or only grant `publish_canvas` to agents you already trust with that filesystem access |
+| `sourcePath` / `source` | exactly one | path to a `.canvas.tsx` on the host, or inline TSX. The path is resolved with `realpath` and must resolve to a regular file ending in `.canvas.tsx` (a symlink to any other file is rejected; with `sourceRoots` set, a path that resolves outside the roots always gets the `sourceRoots` error, whatever the target is) of at most 256 KiB (checked with `stat` before the file is read). Unless `canvas.sourceRoots` is set it may point anywhere the plugin process can read, so either set `sourceRoots` or only grant `publish_canvas` to agents you already trust with that filesystem access |
 | `summary` | no | rumor `content` |
 | `to` | no | recipient npub/hex |
 | `threadId` | no | thread UUID override |
 | `parentRumorId` | no | 64-hex rumor id for the `e` tag |
 | `accountId` | no | NIP-17 account (as with `set_expression`, pass your own non-default account) |
 
-Result JSON: `canvasId`, `title`, `rumorId`, `wrapId`, `to`, `recipient`, `url`, `sha256`, `threadId?`, `expiresAt`, `accountId`.
+Result JSON: `canvasId`, `title`, `rumorId`, `wrapId`, `to`, `recipient`, `url` (the normalized URL that was published), `sha256`, `threadId?`, `expiresAt`, `accountId`.
 
 ### Logging
 
@@ -236,6 +238,7 @@ Result JSON: `canvasId`, `title`, `rumorId`, `wrapId`, `to`, `recipient`, `url`,
 ## Security notes
 
 - Hardened in TODO-3726 (follow-up to the TODO-3720 security review): per-user, verified staging root; size check before reading a `sourcePath`; origin check on `rawResourceUrl`; optional `sourceRoots`; secret config keys flagged sensitive; and a typecheck that cannot be used to read host files. Each is described above and in the [change note](./changes/3726-harden-publish-canvas.md). No hardening item was declined.
+- Follow-up in TODO-3728 ([change note](./changes/3728-publish-validated-url-and-sourceroots-order.md)): the published `url` is the normalized href that passed the origin check, and `sourceRoots` is applied before any error that echoes a resolved path, so an out-of-root symlink cannot be used to learn its target. Still accepted: the small `realpath`-to-`readFile` race inside an allowed root (needs write access to that root), and a nonexistent supplied path reporting `ENOENT` regardless of roots (`realpath` must run first).
 - Canvases run in the viewer's sandbox, but treat the source as code you are shipping to a person: never embed raw untrusted input (user messages, fetched pages, file contents) as executable code or into `dangerouslySetInnerHTML`/`eval`/`new Function`. Pass data as JSON literals or props and render it as text.
 - Bundles stay on the household LAN Sharing service as private, recipient-targeted shares that expire (default 7 days); only the pointer (URL, hash, title) goes over the relay, inside a gift wrap.
 - The `x` hash lets the viewer verify the bytes it fetched match what was published.
@@ -249,6 +252,11 @@ Intended behavior changes (TODO-3726):
 3. **Reference directives.** A canvas containing `/// <reference path>` or `/// <reference types>` is rejected; remove the directive.
 
 `sourceRoots` is opt-in and changes nothing until set.
+
+Intended behavior changes (TODO-3728):
+
+1. **Normalized `url`.** The rumor `url` tag and the result `url` are the WHATWG-normalized form of the `rawResourceUrl` Sharing returned. Only a string that was not already normalized (embedded tab/newline, backslashes, uppercase host, default port) differs.
+2. **`sourceRoots` error text and order.** With `sourceRoots` set, a `sourcePath` that resolves outside the roots now always fails with `Could not read canvas sourcePath <supplied path>: the file is outside the allowed canvas.sourceRoots (...)`. The error no longer contains the resolved path, and it takes precedence over the "resolves to ..., which is not a .canvas.tsx file" error for out-of-root targets.
 
 ## Out of scope
 

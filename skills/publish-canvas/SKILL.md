@@ -57,7 +57,7 @@ Nothing is uploaded or sent unless every step succeeds, so it is always safe to 
 - **`Canvas bundle failed`** or **`timed out`**: syntax error, or a canvas too complex to build in 60 s. Simplify it.
 - **Source or bundle too large**: keep source under 256 KiB (compiled bundle under 2 MiB).
 - **`Triple-slash reference directives are not allowed`**: delete the `/// <reference ...>` line.
-- **`... is outside the allowed canvas.sourceRoots`**: the file is not under a directory the operator allows. Move it there or pass the TSX inline as `source`; the operator can add the directory to `canvas.sourceRoots`.
+- **`... the file is outside the allowed canvas.sourceRoots`**: the file (after following symlinks) is not under a directory the operator allows. The message names the allowed directories but not where a symlink points. Move the file there or pass the TSX inline as `source`; the operator can add the directory to `canvas.sourceRoots`.
 - **`Sharing returned a rawResourceUrl on origin ...`** (nothing was published): host configuration (`canvas.allowedRawOrigins`), not something you can fix by editing the canvas. Tell the user which origin was refused.
 - **`publish_canvas is not configured: set ...canvas.<key>`**, **`No Fambox username configured for npub...`** or an error asking you to pass `to`: host configuration or recipient problem you cannot fix by editing the canvas. Tell the user which key or recipient is missing.
 - **`Sharing upload ... failed with HTTP <status>`**: the file server rejected the upload. Report the status to the user; retrying the same call is fine once it is resolved.
