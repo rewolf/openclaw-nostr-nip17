@@ -204,6 +204,24 @@ describe("publishCanvas", () => {
       expect(h.sendCanvas).toHaveBeenCalledTimes(1);
     });
 
+    it("publishes and reports the normalized URL it validated, not the raw string Sharing returned", async () => {
+      const returned = [
+        "https://sharing.fambox/api/share/t/co\tun\nter.canvas.js?raw",
+        "https://sharing.fambox\\api\\share\\t\\counter.canvas.js?raw",
+      ];
+      for (const raw of returned) {
+        const { h, details, error } = await publishWithUrl(raw);
+        expect(error).toBeUndefined();
+        const normalized = new URL(raw).href;
+        expect(normalized).not.toBe(raw);
+        expect(normalized).toMatch(/^https:\/\/sharing\.fambox\/api\/share\/t\/counter\.canvas\.js\?raw$/);
+        const template = (h.sendCanvas.mock.calls[0] as unknown as [string, { tags: string[][] }])[1];
+        expect(template.tags).toContainEqual(["url", normalized]);
+        expect(template.tags.filter((t) => t[0] === "url")).toHaveLength(1);
+        expect(details?.url).toBe(normalized);
+      }
+    });
+
     it("publishes when the URL is on an allowlisted foreign origin", async () => {
       const { h, error } = await publishWithUrl("https://share.example.org/api/share/t/x.canvas.js?raw", {
         allowedRawOrigins: ["https://share.example.org"],
@@ -393,6 +411,43 @@ describe("readCanvasSource", () => {
       const err = await readCanvasSource({ sourcePath: file }, { sourceRoots: [root], io: { readFile } }).catch((e) => e);
       expect(err.message).toContain("canvas.sourceRoots");
       expect(readFile).not.toHaveBeenCalled();
+    });
+
+    it("reports an out-of-root symlink to a non-.canvas.tsx file as a sourceRoots error only, without the target", async () => {
+      const target = path.join(outside, "id_rsa-secret.txt");
+      await writeFile(target, "top secret");
+      const link = path.join(root, "evil.canvas.tsx");
+      await symlink(target, link);
+      const readFile = vi.fn(async () => Buffer.from("never"));
+      const err = await readCanvasSource({ sourcePath: link }, { sourceRoots: [root], io: { readFile } }).catch((e) => e);
+      expect(err.message).toContain("canvas.sourceRoots");
+      expect(err.message).toContain(root);
+      expect(err.message).toContain(link);
+      expect(err.message).not.toMatch(/not a \.canvas\.tsx file/);
+      expect(err.message).not.toContain(target);
+      expect(err.message).not.toContain(outside);
+      expect(readFile).not.toHaveBeenCalled();
+    });
+
+    it("does not echo the resolved realpath of an out-of-root .canvas.tsx symlink either", async () => {
+      const target = path.join(outside, "hidden-name.canvas.tsx");
+      await writeFile(target, "const a = 1");
+      const link = path.join(root, "link.canvas.tsx");
+      await symlink(target, link);
+      const err = await readCanvasSource({ sourcePath: link }, { sourceRoots: [root] }).catch((e) => e);
+      expect(err.message).toContain("canvas.sourceRoots");
+      expect(err.message).not.toContain("hidden-name");
+      expect(err.message).not.toContain(outside);
+    });
+
+    it("still reports the .canvas.tsx suffix error for an in-root symlink to a non-.canvas.tsx file", async () => {
+      const target = path.join(root, "notes.txt");
+      await writeFile(target, "x");
+      const link = path.join(root, "ok.canvas.tsx");
+      await symlink(target, link);
+      await expect(readCanvasSource({ sourcePath: link }, { sourceRoots: [root] })).rejects.toThrow(
+        /not a \.canvas\.tsx file/,
+      );
     });
 
     it("rejects a symlink inside the root that escapes it", async () => {

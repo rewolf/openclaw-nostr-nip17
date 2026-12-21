@@ -48,7 +48,8 @@ describe("assertInsideSourceRoots", () => {
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toContain("canvas.sourceRoots");
     expect(err.message).toContain(root);
-    expect(err.message).toContain(outside);
+    // The resolved path of an out-of-root file is never echoed (weak existence / symlink-target oracle).
+    expect(err.message).not.toContain(outside);
   });
 
   it("rejects a symlink escape: the caller's realpath lands outside the root", async () => {

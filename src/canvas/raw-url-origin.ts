@@ -47,8 +47,12 @@ export interface RawUrlOriginCheck {
  * Throw {@link RawResourceUrlError} unless `rawResourceUrl` is an http(s) URL without credentials
  * whose origin is the Sharing base origin or listed in `allowedRawOrigins`. Messages name the
  * origin only, never the full URL (its path can carry the share token).
+ *
+ * Returns the normalized WHATWG `href` of the URL that was validated. Callers must publish that
+ * string, not the original: WHATWG strips tabs/newlines and turns backslashes into slashes, so a
+ * consumer that parses the raw string differently would otherwise fetch something else.
  */
-export function assertAllowedRawResourceUrl(check: RawUrlOriginCheck): void {
+export function assertAllowedRawResourceUrl(check: RawUrlOriginCheck): string {
   let url: URL;
   try {
     url = new URL(check.rawResourceUrl);
@@ -75,4 +79,5 @@ export function assertAllowedRawResourceUrl(check: RawUrlOriginCheck): void {
         `expires with its TTL`,
     );
   }
+  return url.href;
 }

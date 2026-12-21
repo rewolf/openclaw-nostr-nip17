@@ -118,11 +118,12 @@ export async function readCanvasSource(
   try {
     // Resolve symlinks first: `x.canvas.tsx -> /etc/passwd` must not be read as canvas source.
     const resolved = await io.realpath(sourcePath);
+    // After realpath (a symlink inside a root that points outside it is rejected) and before any
+    // check that would echo `resolved`: an out-of-root target must only ever see the sourceRoots error.
+    await assertInsideSourceRoots(resolved, options.sourceRoots);
     if (!resolved.endsWith(".canvas.tsx")) {
       throw new Error(`it resolves to "${resolved}", which is not a .canvas.tsx file (symlinks must point at one)`);
     }
-    // After realpath, so a symlink inside a root that points outside it is rejected.
-    await assertInsideSourceRoots(resolved, options.sourceRoots);
     const info = await io.stat(resolved);
     if (!info.isFile()) {
       throw new Error(`it resolves to "${resolved}", which is not a regular file`);
@@ -204,9 +205,10 @@ export async function publishCanvas(params: PublishCanvasParams): Promise<Publis
 
     // Before anything is published: the pointer must only name an origin we trust. On failure the
     // private share just uploaded is not deleted; it expires with its TTL.
-    await stage("url-check", async () => {
+    // The normalized href it returns is the exact string that was validated; publish and report that.
+    const rawResourceUrl = await stage("url-check", async () => {
       try {
-        assertAllowedRawResourceUrl({
+        return assertAllowedRawResourceUrl({
           rawResourceUrl: uploaded.rawResourceUrl,
           sharingBaseUrl: settings.sharingBaseUrl,
           allowedRawOrigins: settings.allowedRawOrigins,
@@ -223,7 +225,7 @@ export async function publishCanvas(params: PublishCanvasParams): Promise<Publis
         recipientPubkey: recipient.pubkey,
         canvasId,
         title,
-        url: uploaded.rawResourceUrl,
+        url: rawResourceUrl,
         sha256: compiled.sha256,
         summary,
         expirationSec: expiresAt,
@@ -246,7 +248,7 @@ export async function publishCanvas(params: PublishCanvasParams): Promise<Publis
       wrapId: published.wrapId,
       to: recipient.pubkey,
       recipient: recipient.username,
-      url: uploaded.rawResourceUrl,
+      url: rawResourceUrl,
       sha256: compiled.sha256,
       ...(threadId ? { threadId } : {}),
       expiresAt,
