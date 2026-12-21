@@ -1,6 +1,6 @@
 {
   "name": "@fabianfabian/nostr-nip17",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "OpenClaw Nostr channel plugin for NIP-17 private direct messages",
   "type": "module",
   "scripts": {

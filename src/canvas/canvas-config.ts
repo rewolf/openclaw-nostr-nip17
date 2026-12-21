@@ -1,7 +1,8 @@
-import os from "node:os";
 import path from "node:path";
 import type { CanvasConfig } from "../config-schema.js";
 import type { CanvasRecipientUsers } from "./canvas-recipient.js";
+import { normalizeAllowedOrigin } from "./raw-url-origin.js";
+import { defaultStagingDir } from "./staging-root.js";
 import { MAX_SHARE_TTL_MINUTES } from "./sharing-upload.js";
 
 export const DEFAULT_CANVAS_TTL_MINUTES = MAX_SHARE_TTL_MINUTES;
@@ -14,6 +15,21 @@ export interface ResolvedCanvasSettings {
   recipientUsers: CanvasRecipientUsers;
   ttlMinutes: number;
   stagingDir: string;
+  /** Normalized extra origins `rawResourceUrl` may use, in addition to the `sharingBaseUrl` origin. */
+  allowedRawOrigins: string[];
+  /** Absolute dirs a `sourcePath` must lie inside; `undefined` = unrestricted. */
+  sourceRoots?: string[];
+}
+
+function resolveSourceRoots(roots: string[] | undefined, where: string): string[] | undefined {
+  if (roots === undefined) return undefined;
+  return roots.map((root) => {
+    const trimmed = root.trim();
+    if (!path.isAbsolute(trimmed)) {
+      throw new Error(`${where}.sourceRoots entry "${root}" must be an absolute directory path`);
+    }
+    return path.resolve(trimmed);
+  });
 }
 
 /**
@@ -53,6 +69,8 @@ export function resolveCanvasSettings(
     sharingUserId: config?.sharingUserId?.trim() || DEFAULT_CANVAS_SHARING_USER_ID,
     recipientUsers,
     ttlMinutes: config?.ttlMinutes ?? DEFAULT_CANVAS_TTL_MINUTES,
-    stagingDir: config?.stagingDir?.trim() || path.join(os.tmpdir(), "openclaw-nostr-nip17-canvas"),
+    stagingDir: config?.stagingDir?.trim() || defaultStagingDir(),
+    allowedRawOrigins: [...new Set((config?.allowedRawOrigins ?? []).map((origin) => normalizeAllowedOrigin(origin, where)))],
+    sourceRoots: resolveSourceRoots(config?.sourceRoots, where),
   };
 }

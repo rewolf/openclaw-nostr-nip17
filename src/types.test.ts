@@ -128,4 +128,21 @@ describe("resolveNip17Account reactionToggle", () => {
       recipientUsers: { b: "two" },
     });
   });
+  it("inherits allowedRawOrigins and sourceRoots from the base and lets the account replace each as a whole", () => {
+    const cfg = makeCfg({
+      canvas: { allowedRawOrigins: ["https://a.example"], sourceRoots: ["/srv/base"] },
+      accounts: {
+        inherits: { privateKey: TEST_PRIVATE_KEY, canvas: { sharingToken: "t" } },
+        overrides: { privateKey: TEST_PRIVATE_KEY, canvas: { sourceRoots: ["/srv/own"], allowedRawOrigins: [] } },
+      },
+    });
+    expect(resolveNip17Account({ cfg, accountId: "inherits" }).config.canvas).toMatchObject({
+      allowedRawOrigins: ["https://a.example"],
+      sourceRoots: ["/srv/base"],
+    });
+    expect(resolveNip17Account({ cfg, accountId: "overrides" }).config.canvas).toMatchObject({
+      allowedRawOrigins: [],
+      sourceRoots: ["/srv/own"],
+    });
+  });
 });
