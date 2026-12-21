@@ -63,6 +63,18 @@ function mergeThreads(
   };
 }
 
+function mergeCanvas(
+  base: Nip17AccountConfig["canvas"],
+  override: Nip17AccountConfig["canvas"],
+): Nip17AccountConfig["canvas"] {
+  if (!base && !override) return undefined;
+  return {
+    ...base,
+    ...override,
+    recipientUsers: override?.recipientUsers ?? base?.recipientUsers,
+  };
+}
+
 function mergeAccountConfig(base: Nip17Config, accountOverride: Nip17AccountConfig | undefined): Nip17AccountConfig {
   if (!accountOverride) return base;
   return {
@@ -75,6 +87,7 @@ function mergeAccountConfig(base: Nip17Config, accountOverride: Nip17AccountConf
     reactionToggle: mergeReactionToggle(base.reactionToggle, accountOverride.reactionToggle),
     threads: mergeThreads(base.threads, accountOverride.threads),
     outboundMedia: accountOverride.outboundMedia ?? base.outboundMedia,
+    canvas: mergeCanvas(base.canvas, accountOverride.canvas),
   };
 }
 
@@ -122,6 +135,7 @@ export function resolveNip17Account(opts: {
       reactionToggle: merged.reactionToggle,
       threads: merged.threads,
       outboundMedia: merged.outboundMedia,
+      canvas: merged.canvas,
     },
   };
 }

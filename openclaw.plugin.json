@@ -2,10 +2,13 @@
   "id": "nostr-nip17",
   "channels": ["nostr-nip17"],
   "contracts": {
-    "tools": ["set_expression"]
+    "tools": ["set_expression", "publish_canvas"]
   },
   "toolMetadata": {
     "set_expression": {
+      "optional": true
+    },
+    "publish_canvas": {
       "optional": true
     }
   },
@@ -89,6 +92,21 @@
             },
             "additionalProperties": false
           },
+          "canvas": {
+            "type": "object",
+            "properties": {
+              "sharingBaseUrl": { "type": "string" },
+              "sharingToken": { "type": "string" },
+              "sharingUserId": { "type": "string" },
+              "recipientUsers": {
+                "type": "object",
+                "additionalProperties": { "type": "string" }
+              },
+              "ttlMinutes": { "type": "integer", "minimum": 1, "maximum": 10080 },
+              "stagingDir": { "type": "string" }
+            },
+            "additionalProperties": false
+          },
           "accounts": {
             "type": "object",
             "propertyNames": {
@@ -163,6 +181,21 @@
                   "type": "object",
                   "properties": {
                     "localMediaGuidance": { "type": "string" }
+                  },
+                  "additionalProperties": false
+                },
+                "canvas": {
+                  "type": "object",
+                  "properties": {
+                    "sharingBaseUrl": { "type": "string" },
+                    "sharingToken": { "type": "string" },
+                    "sharingUserId": { "type": "string" },
+                    "recipientUsers": {
+                      "type": "object",
+                      "additionalProperties": { "type": "string" }
+                    },
+                    "ttlMinutes": { "type": "integer", "minimum": 1, "maximum": 10080 },
+                    "stagingDir": { "type": "string" }
                   },
                   "additionalProperties": false
                 }

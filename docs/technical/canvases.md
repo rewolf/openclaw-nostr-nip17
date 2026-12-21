@@ -1,0 +1,203 @@
+# Canvases (kind 1179, `publish_canvas`)
+
+Send-only delivery of interactive React views ("canvases": sortable tables, calculators, study drills, custom 2D/WebGL visuals) from an OpenClaw agent to a household user's chat sidebar.
+
+The agent writes **one** self-contained `.canvas.tsx`. The plugin host compiles it, uploads the bundle as a **private Fambox Sharing share** targeted at one user, and publishes a small **gift-wrapped kind-1179 pointer** over the normal NIP-17 mailbox. The relay never carries the JS, and nothing is published as cleartext `kind: 30078` (that would leak metadata and thread correlation).
+
+Everything lives in `src/canvas/` with narrow seams into the rest of the plugin (`Nip17Bus.sendCanvas`, the `canvas` config block, tool registration), so it can be extracted into its own package later.
+
+Viewer side (PWA, Dexie cache, sandboxed iframe runner) is a separate story on `nostr-chat`. Inbound kind-1179 handling in this plugin is out of scope.
+
+Agent-facing guide: [skills/publish-canvas/SKILL.md](../../skills/publish-canvas/SKILL.md) (install it as described [below](#install-the-skill)).
+
+## Install the skill
+
+The `publish-canvas` skill teaches the agent the SDK, the `publish_canvas` arguments and the authoring rules. It is self-contained (the agent does not need this repo). `skills/**` ships in the npm package (`package.json` `files`) as well as in a repo checkout.
+
+1. Copy the skill into the agent workspace:
+
+```bash
+mkdir -p ~/.openclaw/workspace/skills/publish-canvas
+cp /path/to/nostr-nip17/skills/publish-canvas/SKILL.md \
+  ~/.openclaw/workspace/skills/publish-canvas/
+```
+
+`/path/to/nostr-nip17` is the repo checkout, or the installed package directory (the one containing `openclaw.plugin.json`).
+
+2. Configure the [`canvas` block](#configuration).
+3. Allowlist the optional `publish_canvas` tool (see [`publish_canvas` tool](#publish_canvas-tool)); without it the agent cannot call the tool even when the skill is installed.
+
+## Pipeline
+
+```text
+.canvas.tsx ──tsc --noEmit──▶ esbuild (CJS) ──sha256──▶ Fambox Sharing (private, recipient, 7d)
+                                                              │ rawResourceUrl
+                                                              ▼
+                       gift-wrap(kind 1059) ◀── inner kind 1179 pointer rumor ◀─┘
+```
+
+| Stage | Module | Fails with |
+|-------|--------|-----------|
+| Resolve recipient pubkey + Fambox username | `canvas-recipient.ts` | no peer / no mapped username (fail closed) |
+| Validate metadata (id, title, summary, thread, parent) | `canvas-id.ts`, `canvas-rumor.ts` | immediate error, nothing compiled |
+| Typecheck, bundle, hash | `compiler.ts`, `sdk-types.ts` | `CanvasCompileError` with compiler diagnostics |
+| Private targeted upload | `sharing-upload.ts` | `SharingUploadError` (HTTP status + body, never the bearer) |
+| Build and publish the rumor | `canvas-rumor.ts`, `Nip17Bus.sendCanvas` | publish error (shared relay retry path) |
+| Orchestration, logging | `publish-canvas.ts` | — |
+| Agent tool | `publish-canvas-tool.ts` | — |
+
+A compile error aborts before any upload; an upload error aborts before any publish. Re-publishing the same `canvasId` replaces the previous canvas in clients (last-write-wins on `created_at`).
+
+## Compiler
+
+Each publish stages its own `<stagingDir>/<canvasId>-XXXXXX/` directory (unique per call, so concurrent publishes of one `canvasId` never share files) containing `<canvasId>.canvas.tsx`, `sdk.d.ts` and a generated `tsconfig.json` (strict, DOM, `jsx: react-jsx`, `noEmit`, `types: []`). It then:
+
+1. Typechecks with the TypeScript compiler API against that tsconfig (equivalent to `tsc --noEmit`). Only `@homelab/canvas-sdk` and `react` (types) resolve, so an import of anything else normally fails here with a clear diagnostic. Diagnostics are returned to the agent as `<file>(line,col): error TSxxxx: message`. The typecheck is **not** a security boundary: `// @ts-ignore` or `// @ts-expect-error` silences it.
+2. Bundles with esbuild: `--bundle --format=cjs --jsx=automatic --platform=browser --target=es2022 --external:react --external:react/jsx-runtime --external:@homelab/canvas-sdk`. **Import confinement is enforced here**, by an esbuild `onResolve` plugin (`canvasConfinementPlugin`): the only things that resolve are the staged entry file and the three externals. Every other specifier (absolute path, `../` path, `file:` URL, bare package name, or a dynamic `import()`/`require()` of any of those) fails the `bundle` phase with `Import "<specifier>" is not allowed in a canvas`, before esbuild reads any file. The bundler therefore cannot inline host files (for example a `.json` or `.ts` outside the staging directory) into the uploaded bundle, with or without a passing typecheck. The error names the specifier only and never includes content from the rejected target.
+3. Computes SHA-256 hex over the exact compiled `<canvasId>.canvas.js` bytes (the same bytes that are uploaded).
+
+The default staging root `<os tmpdir>/openclaw-nostr-nip17-canvas` is created owner-only (mode `0700`) when missing, and each per-compile directory is `0700` too. If you point `stagingDir` at an existing directory, its permissions are left as they are, so use a directory only the plugin's user can read.
+
+Limits: 256 KiB source, 2 MiB bundle, and 60 s for each of the typecheck and bundle steps (a step that exceeds it fails with a `CanvasCompileError` saying it timed out). The staging directory is removed when the publish ends (success or failure); a failed compile removes it immediately. The Sharing upload has its own 30 s timeout.
+
+`typescript`, `esbuild` and `@types/react` are runtime `dependencies` (the host compiles at publish time), imported lazily so plugin start-up is not slowed.
+
+## SDK contract (`@homelab/canvas-sdk`, v1)
+
+Source of truth: `src/canvas/sdk-types.ts` (`CANVAS_SDK_DTS`). A test keeps this block identical to the code.
+
+```ts
+declare module "@homelab/canvas-sdk" {
+  export { useState, useEffect, useMemo, useRef } from "react";
+  export type { CSSProperties } from "react";
+
+  /** Colors and typography of the host viewer; re-read on every theme change. */
+  export interface CanvasTheme {
+    mode: "light" | "dark";
+    colors: {
+      background: string;
+      surface: string;
+      text: string;
+      mutedText: string;
+      accent: string;
+      border: string;
+    };
+    fontFamily: string;
+  }
+
+  /** Current host theme. Style with these values so the canvas follows light/dark. */
+  export function useTheme(): CanvasTheme;
+
+  /**
+   * State that the host persists per canvas and key (like useState, but it survives
+   * reloads). Values must be JSON-serializable.
+   */
+  export function useCanvasState<T>(
+    key: string,
+    defaultValue: T,
+  ): [T, (value: T | ((previous: T) => T)) => void];
+}
+```
+
+The viewer supplies the runtime for these exports, plus `react` and `react/jsx-runtime`. The `CanvasTheme` shape is the v1 contract the viewer story must implement. `useSendToAgent` is deferred to v1.1; a widget library may be added later.
+
+## Sharing upload
+
+`POST {sharingBaseUrl}/api/share/upload` (multipart) with `Authorization: Bearer <sharingToken>`:
+
+| Field | Value |
+|-------|-------|
+| `files` | the compiled `<canvasId>.canvas.js` (`text/javascript`) |
+| `visibility` | `private` |
+| `expirationValue` | `ttlMinutes` as a string, default `10080` (7 days, allowed for targeted private shares since TODO-3718) |
+| `recipient` | Fambox username resolved from `recipientUsers` |
+| `userId`, `fileName`, `shareName` | uploader id (compat only; Sharing takes ownership from the bearer), file name, canvas title |
+
+The response's `rawResourceUrl` (TODO-3719; filename-suffixed `/raw`) becomes the rumor `url`. If Sharing returns no `rawResourceUrl`, publishing fails (check `SHARE_PUBLIC_BASE_URL` on the Sharing service). The recipient's viewer fetches the bytes with the recipient's own session; the share is not readable by anyone else.
+
+## Rumor contract
+
+Outer event: kind **1059** gift wrap to the recipient (plus a self-copy, like every other rumor this plugin sends). Inner kind **1179**:
+
+| Field | Value |
+|-------|-------|
+| `content` | optional short plain-text summary (max 500 chars), else `""` |
+| `created_at` | wall-clock seconds at publish (client last-write-wins) |
+| `["p", pubkey]` | recipient |
+| `["d", canvasId]` | stable id, lowercase slug or UUID (1-64 chars) |
+| `["title", title]` | display title (max 120 chars) |
+| `["url", rawResourceUrl]` | http(s) URL of the private bundle |
+| `["x", sha256]` | SHA-256 hex of the exact bundle bytes |
+| `["format", "tsx-cjs-v1"]` | bundle format |
+| `["expiration", unixSec]` | the tool sets it to the share expiry (upload time + `ttlMinutes`) |
+| `["thread", uuid]` | optional; taken from the session key (`:thread:<uuid>`) or the `threadId` argument |
+| `["e", rumorId]` | optional parent rumor (`parentRumorId`) |
+
+## Configuration
+
+Optional `canvas` block on the channel config and/or per account (account values override base; `recipientUsers` is replaced as a whole):
+
+```json5
+{
+  channels: {
+    "nostr-nip17": {
+      canvas: {
+        sharingBaseUrl: "https://sharing.fambox",
+        sharingToken: "fat_...",            // this agent's own Fambox bearer
+        recipientUsers: {                    // Nostr pubkey (hex or npub) → Fambox username
+          "npub1...": "rewolf",
+        },
+        // ttlMinutes: 10080,                // 1-10080, default 7 days
+        // stagingDir: "/var/tmp/canvas",    // default <os tmpdir>/openclaw-nostr-nip17-canvas
+        // sharingUserId: "dusty",           // compat only, default "agent"
+      },
+    },
+  },
+}
+```
+
+`sharingBaseUrl`, `sharingToken` and a non-empty `recipientUsers` are required; each missing key is named in the error. Map each pubkey once: the same pubkey written as both npub and hex with different usernames is rejected (the same username twice is fine). The token is the agent's own identity (grant it only what uploading shares needs) and is never logged or included in tool results.
+
+### Recipient resolution
+
+1. Pubkey: explicit `to` → the session's `nostr-nip17:direct:<pubkey>` peer → sole `allowFrom` pubkey → the sole `recipientUsers` entry (same order as `set_expression`, see [agent expression](./agent-expression.md)).
+2. Username: looked up in `recipientUsers` by normalized pubkey. An unmapped pubkey is an error, never a guess, because the username decides who can open the share.
+
+## `publish_canvas` tool
+
+Optional tool, declared in `openclaw.plugin.json` (`contracts.tools`, `toolMetadata.publish_canvas.optional`). Allowlist it like `set_expression` (see [agent expression](./agent-expression.md#enabling-the-tool)), e.g. `tools.alsoAllow: ["publish_canvas"]`.
+
+| Arg | Required | Meaning |
+|-----|----------|---------|
+| `canvasId` | yes | stable id (`d` tag) |
+| `title` | yes | display title |
+| `sourcePath` / `source` | exactly one | path to a `.canvas.tsx` on the host, or inline TSX. The path is resolved with `realpath` and must resolve to a regular file ending in `.canvas.tsx` (a symlink to any other file is rejected). It may point anywhere the plugin process can read, so only grant `publish_canvas` to agents you already trust with that filesystem access |
+| `summary` | no | rumor `content` |
+| `to` | no | recipient npub/hex |
+| `threadId` | no | thread UUID override |
+| `parentRumorId` | no | 64-hex rumor id for the `e` tag |
+| `accountId` | no | NIP-17 account (as with `set_expression`, pass your own non-default account) |
+
+Result JSON: `canvasId`, `title`, `rumorId`, `wrapId`, `to`, `recipient`, `url`, `sha256`, `threadId?`, `expiresAt`, `accountId`.
+
+### Logging
+
+- Success: info with `rumorId`, `wrapId`, `d=<canvasId>`, `account`, recipient username and `sha256`.
+- Failure: error naming the stage (`compile`, `upload`, `publish`), `d=<canvasId>` and the message.
+
+## Security notes
+
+- Canvases run in the viewer's sandbox, but treat the source as code you are shipping to a person: never embed raw untrusted input (user messages, fetched pages, file contents) as executable code or into `dangerouslySetInnerHTML`/`eval`/`new Function`. Pass data as JSON literals or props and render it as text.
+- Bundles stay on the household LAN Sharing service as private, recipient-targeted shares that expire (default 7 days); only the pointer (URL, hash, title) goes over the relay, inside a gift wrap.
+- The `x` hash lets the viewer verify the bytes it fetched match what was published.
+
+## Out of scope
+
+- `useSendToAgent(prompt)` (v1.1), a UI widget library in the SDK
+- Inbound kind-1179 receive handling in the plugin
+- PWA viewer, Dexie cache and iframe runner (`nostr-chat`)
+- Public or untargeted Sharing uploads
+
+## Manual verification
+
+Live Sharing upload and relay publish are not covered by unit tests (they use an injected `fetch`, an injected bus and the NIP-59 unwrap harness). To check end to end: configure `canvas`, allowlist the tool, call `publish_canvas` with a small canvas, confirm the share appears for the recipient in Fambox Sharing with a 7-day expiry, and that the viewer receives the kind-1179 pointer.
