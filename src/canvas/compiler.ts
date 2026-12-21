@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { normalizeCanvasId } from "./canvas-id.js";
 import { CANVAS_SDK_DTS, CANVAS_SDK_MODULE } from "./sdk-types.js";
+import { ensureStagingRoot } from "./staging-root.js";
 
 /** Modules the viewer provides at runtime; never bundled into the canvas. */
 export const CANVAS_EXTERNALS = ["react", "react/jsx-runtime", CANVAS_SDK_MODULE] as const;
@@ -247,8 +248,9 @@ export async function compileCanvas(params: {
   const timeoutMs = params.timeoutMs ?? DEFAULT_CANVAS_COMPILE_TIMEOUT_MS;
 
   const stagingRoot = path.resolve(params.stagingDir);
-  // Owner-only: compiled sources and bundles must not be readable by other local users.
-  await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
+  // Owner-only and verified (real dir, our uid, no group/other bits): another local user must
+  // not be able to read or swap staged sources and bundles.
+  await ensureStagingRoot(stagingRoot);
   const stageDir = await mkdtemp(path.join(stagingRoot, `${canvasId}-`));
   const cleanup = () => rm(stageDir, { recursive: true, force: true });
 

@@ -1,7 +1,6 @@
-import os from "node:os";
-import path from "node:path";
 import type { CanvasConfig } from "../config-schema.js";
 import type { CanvasRecipientUsers } from "./canvas-recipient.js";
+import { defaultStagingDir } from "./staging-root.js";
 import { MAX_SHARE_TTL_MINUTES } from "./sharing-upload.js";
 
 export const DEFAULT_CANVAS_TTL_MINUTES = MAX_SHARE_TTL_MINUTES;
@@ -53,6 +52,6 @@ export function resolveCanvasSettings(
     sharingUserId: config?.sharingUserId?.trim() || DEFAULT_CANVAS_SHARING_USER_ID,
     recipientUsers,
     ttlMinutes: config?.ttlMinutes ?? DEFAULT_CANVAS_TTL_MINUTES,
-    stagingDir: config?.stagingDir?.trim() || path.join(os.tmpdir(), "openclaw-nostr-nip17-canvas"),
+    stagingDir: config?.stagingDir?.trim() || defaultStagingDir(),
   };
 }
