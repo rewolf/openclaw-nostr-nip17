@@ -22,7 +22,15 @@ export function normalizeRecipientUsers(users: CanvasRecipientUsers | null | und
     if (!name) {
       throw new Error(`canvas.recipientUsers entry for ${key} has an empty Fambox username`);
     }
-    normalized.set(normalizePubkey(key), name);
+    const hex = normalizePubkey(key);
+    const existing = normalized.get(hex);
+    if (existing !== undefined && existing !== name) {
+      throw new Error(
+        `canvas.recipientUsers maps ${pubkeyToNpub(hex)} twice (as npub and hex) to different usernames ` +
+          `("${existing}" and "${name}"); keep one entry`,
+      );
+    }
+    normalized.set(hex, name);
   }
   return normalized;
 }

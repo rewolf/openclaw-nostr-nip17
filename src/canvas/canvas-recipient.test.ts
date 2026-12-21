@@ -25,6 +25,15 @@ describe("resolveCanvasUsername", () => {
     expect(() => normalizeRecipientUsers({ nope: "rewolf" })).toThrow(/not a valid npub or hex/);
     expect(() => normalizeRecipientUsers({ [ANDREW]: "  " })).toThrow(/empty Fambox username/);
   });
+
+  it("rejects the same pubkey mapped as npub and hex to different usernames, but allows agreement", () => {
+    expect(() => normalizeRecipientUsers({ [ANDREW]: "rewolf", [pubkeyToNpub(ANDREW)]: "other" })).toThrow(
+      /twice \(as npub and hex\).*"rewolf" and "other"/,
+    );
+    expect(normalizeRecipientUsers({ [ANDREW]: "rewolf", [pubkeyToNpub(ANDREW)]: " rewolf " }).get(ANDREW)).toBe(
+      "rewolf",
+    );
+  });
 });
 
 describe("resolveCanvasRecipient", () => {

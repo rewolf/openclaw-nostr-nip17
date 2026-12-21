@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { normalizeCanvasId } from "./canvas-id.js";
@@ -10,8 +10,14 @@ export const CANVAS_EXTERNALS = ["react", "react/jsx-runtime", CANVAS_SDK_MODULE
 
 export const MAX_CANVAS_SOURCE_BYTES = 256 * 1024;
 export const MAX_CANVAS_BUNDLE_BYTES = 2 * 1024 * 1024;
+/** Upper bound for each compile step (typecheck, bundle) so a pathological canvas cannot hang a publish. */
+export const DEFAULT_CANVAS_COMPILE_TIMEOUT_MS = 60_000;
 
 export type CanvasCompilePhase = "typecheck" | "bundle";
+
+function timeoutDiagnostics(phase: CanvasCompilePhase, timeoutMs: number): string {
+  return `${phase} timed out after ${timeoutMs} ms; simplify the canvas`;
+}
 
 /** Raised when the canvas does not typecheck or bundle; `diagnostics` is agent-readable. */
 export class CanvasCompileError extends Error {
@@ -36,6 +42,8 @@ export interface CompiledCanvas {
   fileName: string;
   jsPath: string;
   sourcePath: string;
+  /** Remove this compile's staging directory. Idempotent; call once the bytes are uploaded. */
+  cleanup: () => Promise<void>;
 }
 
 export function sha256Hex(bytes: Uint8Array): string {
@@ -71,7 +79,7 @@ export function buildCanvasTsconfig(params: { sourceFileName: string }): Record<
   };
 }
 
-async function typecheck(stageDir: string, tsconfigPath: string): Promise<void> {
+async function typecheck(stageDir: string, tsconfigPath: string, timeoutMs: number): Promise<void> {
   const ts = (await import("typescript")).default;
   const formatHost: import("typescript").FormatDiagnosticsHost = {
     getCanonicalFileName: (file) => file,
@@ -94,28 +102,70 @@ async function typecheck(stageDir: string, tsconfigPath: string): Promise<void> 
   }
 
   const program = ts.createProgram({ rootNames: parsed.fileNames, options: parsed.options });
-  const diagnostics = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)];
+  const deadline = Date.now() + timeoutMs;
+  const cancellationToken: import("typescript").CancellationToken = {
+    isCancellationRequested: () => Date.now() >= deadline,
+    throwIfCancellationRequested: () => {
+      if (Date.now() >= deadline) throw new ts.OperationCanceledException();
+    },
+  };
+  let diagnostics: readonly import("typescript").Diagnostic[];
+  try {
+    diagnostics = [...parsed.errors, ...ts.getPreEmitDiagnostics(program, undefined, cancellationToken)];
+  } catch (err) {
+    if (err instanceof ts.OperationCanceledException) {
+      throw new CanvasCompileError("typecheck", timeoutDiagnostics("typecheck", timeoutMs));
+    }
+    throw err;
+  }
   if (diagnostics.length > 0) {
     throw new CanvasCompileError("typecheck", ts.formatDiagnostics(diagnostics, formatHost));
   }
 }
 
-async function bundle(stageDir: string, sourcePath: string, jsPath: string): Promise<Buffer> {
-  const esbuild = await import("esbuild");
+/** Reject with `onTimeout()` if `run` has not settled within `timeoutMs`; always clears the timer. */
+export async function withTimeout<T>(
+  run: () => Promise<T>,
+  timeoutMs: number,
+  onTimeout: () => Error | Promise<Error>,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      Promise.resolve(onTimeout()).then(reject, reject);
+    }, timeoutMs);
+  });
   try {
-    const result = await esbuild.build({
-      entryPoints: [sourcePath],
-      outfile: jsPath,
-      absWorkingDir: stageDir,
-      bundle: true,
-      format: "cjs",
-      jsx: "automatic",
-      platform: "browser",
-      target: "es2022",
-      external: [...CANVAS_EXTERNALS],
-      write: false,
-      logLevel: "silent",
-    });
+    return await Promise.race([run(), timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function bundle(stageDir: string, sourcePath: string, timeoutMs: number): Promise<Buffer> {
+  const esbuild = await import("esbuild");
+  const context = await esbuild.context({
+    entryPoints: [sourcePath],
+    outfile: path.join(stageDir, "bundle.out.js"),
+    absWorkingDir: stageDir,
+    bundle: true,
+    format: "cjs",
+    jsx: "automatic",
+    platform: "browser",
+    target: "es2022",
+    external: [...CANVAS_EXTERNALS],
+    write: false,
+    logLevel: "silent",
+  });
+  try {
+    const result = await withTimeout(
+      () => context.rebuild(),
+      timeoutMs,
+      async () => {
+        await context.cancel();
+        return new CanvasCompileError("bundle", timeoutDiagnostics("bundle", timeoutMs));
+      },
+    );
     const output = result.outputFiles?.[0];
     if (!output) {
       throw new CanvasCompileError("bundle", "esbuild produced no output file");
@@ -129,6 +179,8 @@ async function bundle(stageDir: string, sourcePath: string, jsPath: string): Pro
       throw new CanvasCompileError("bundle", formatted.join("\n"));
     }
     throw err;
+  } finally {
+    await context.dispose();
   }
 }
 
@@ -136,11 +188,17 @@ async function bundle(stageDir: string, sourcePath: string, jsPath: string): Pro
  * Compile one `.canvas.tsx`: stage it with the SDK `.d.ts` and tsconfig, run `tsc --noEmit`
  * semantics, then bundle to CommonJS with esbuild. Aborts (throws) before bundling on type
  * errors so nothing is ever uploaded for a canvas that does not compile.
+ *
+ * Each call stages into its own `<stagingDir>/<canvasId>-XXXXXX/` directory, so concurrent
+ * publishes of the same `canvasId` never share files. The directory is removed on failure;
+ * on success the caller invokes `cleanup()` once the bytes have been uploaded.
  */
 export async function compileCanvas(params: {
   source: string;
   canvasId: string;
   stagingDir: string;
+  /** Per-step limit for typecheck and bundle; default {@link DEFAULT_CANVAS_COMPILE_TIMEOUT_MS}. */
+  timeoutMs?: number;
 }): Promise<CompiledCanvas> {
   const canvasId = normalizeCanvasId(params.canvasId);
   const sourceBytes = Buffer.byteLength(params.source, "utf8");
@@ -150,27 +208,36 @@ export async function compileCanvas(params: {
   if (sourceBytes > MAX_CANVAS_SOURCE_BYTES) {
     throw new Error(`Canvas source is ${sourceBytes} bytes; the limit is ${MAX_CANVAS_SOURCE_BYTES}`);
   }
+  const timeoutMs = params.timeoutMs ?? DEFAULT_CANVAS_COMPILE_TIMEOUT_MS;
 
-  const stageDir = path.resolve(params.stagingDir, canvasId);
+  const stagingRoot = path.resolve(params.stagingDir);
+  await mkdir(stagingRoot, { recursive: true });
+  const stageDir = await mkdtemp(path.join(stagingRoot, `${canvasId}-`));
+  const cleanup = () => rm(stageDir, { recursive: true, force: true });
+
   const sourceFileName = `${canvasId}.canvas.tsx`;
   const sourcePath = path.join(stageDir, sourceFileName);
   const jsFileName = `${canvasId}.canvas.js`;
   const jsPath = path.join(stageDir, jsFileName);
   const tsconfigPath = path.join(stageDir, "tsconfig.json");
 
-  await mkdir(stageDir, { recursive: true });
-  await Promise.all([
-    writeFile(sourcePath, params.source, "utf8"),
-    writeFile(path.join(stageDir, "sdk.d.ts"), CANVAS_SDK_DTS, "utf8"),
-    writeFile(tsconfigPath, JSON.stringify(buildCanvasTsconfig({ sourceFileName }), null, 2), "utf8"),
-  ]);
+  try {
+    await Promise.all([
+      writeFile(sourcePath, params.source, "utf8"),
+      writeFile(path.join(stageDir, "sdk.d.ts"), CANVAS_SDK_DTS, "utf8"),
+      writeFile(tsconfigPath, JSON.stringify(buildCanvasTsconfig({ sourceFileName }), null, 2), "utf8"),
+    ]);
 
-  await typecheck(stageDir, tsconfigPath);
-  const js = await bundle(stageDir, sourcePath, jsPath);
-  if (js.byteLength > MAX_CANVAS_BUNDLE_BYTES) {
-    throw new Error(`Compiled canvas is ${js.byteLength} bytes; the limit is ${MAX_CANVAS_BUNDLE_BYTES}`);
+    await typecheck(stageDir, tsconfigPath, timeoutMs);
+    const js = await bundle(stageDir, sourcePath, timeoutMs);
+    if (js.byteLength > MAX_CANVAS_BUNDLE_BYTES) {
+      throw new Error(`Compiled canvas is ${js.byteLength} bytes; the limit is ${MAX_CANVAS_BUNDLE_BYTES}`);
+    }
+    await writeFile(jsPath, js);
+
+    return { canvasId, js, sha256: sha256Hex(js), fileName: jsFileName, jsPath, sourcePath, cleanup };
+  } catch (err) {
+    await cleanup();
+    throw err;
   }
-  await writeFile(jsPath, js);
-
-  return { canvasId, js, sha256: sha256Hex(js), fileName: jsFileName, jsPath, sourcePath };
 }

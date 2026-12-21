@@ -24,7 +24,10 @@ const settings: ResolvedCanvasSettings = {
   stagingDir: "/tmp/unused",
 };
 
+const cleanup = vi.fn(async () => {});
+
 const compiled: CompiledCanvas = {
+  cleanup,
   canvasId: "counter",
   js: Buffer.from("module.exports = {};"),
   sha256: SHA,
@@ -34,6 +37,7 @@ const compiled: CompiledCanvas = {
 };
 
 function makeHarness() {
+  cleanup.mockReset().mockResolvedValue(undefined);
   const compile = vi.fn(async () => compiled);
   const upload = vi.fn(async () => ({ rawResourceUrl: RAW, shareToken: "tok" }));
   const sendCanvas = vi.fn(async () => ({ rumorId: "r".repeat(64), wrapId: "w".repeat(64) }));
@@ -146,6 +150,7 @@ describe("publishCanvas", () => {
 
     expect(h.sendCanvas).not.toHaveBeenCalled();
     expect(h.log.error.mock.calls[0]![0]).toContain("canvas upload failed d=counter");
+    expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
   it("fails closed before compiling when the recipient has no Fambox username", async () => {
@@ -179,6 +184,18 @@ describe("publishCanvas", () => {
       /relays down/,
     );
     expect(h.log.error.mock.calls[0]![0]).toContain("canvas publish failed d=counter");
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes the staging directory after a successful publish, and only warns if cleanup fails", async () => {
+    const h = makeHarness();
+    await publishCanvas({ ...baseParams, bus: h.bus, deps: h.deps, log: h.log });
+    expect(cleanup).toHaveBeenCalledTimes(1);
+
+    const h2 = makeHarness();
+    cleanup.mockRejectedValueOnce(new Error("EBUSY"));
+    await expect(publishCanvas({ ...baseParams, bus: h2.bus, deps: h2.deps, log: h2.log })).resolves.toBeDefined();
+    expect(h2.log.warn.mock.calls[0]![0]).toContain("staging cleanup failed d=counter");
   });
 
   it("produces a wrap the recipient can unwrap to the kind-1179 pointer", async () => {

@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CanvasCompileError, compileCanvas, sha256Hex } from "./compiler.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CanvasCompileError, compileCanvas, sha256Hex, withTimeout } from "./compiler.js";
 import { CANVAS_SDK_DTS } from "./sdk-types.js";
 
 const GOOD = `
@@ -31,6 +31,18 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(stagingDir, { recursive: true, force: true });
+});
+
+describe("withTimeout", () => {
+  it("resolves with the result when it settles in time", async () => {
+    await expect(withTimeout(async () => 42, 1000, () => new Error("late"))).resolves.toBe(42);
+  });
+
+  it("rejects with the timeout error (after running its hook) when the work hangs", async () => {
+    const hook = vi.fn(() => new Error("timed out"));
+    await expect(withTimeout(() => new Promise<never>(() => {}), 5, hook)).rejects.toThrow("timed out");
+    expect(hook).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("compileCanvas", () => {
@@ -82,7 +94,31 @@ describe("compileCanvas", () => {
     expect(err.diagnostics).toContain("bad.canvas.tsx(");
     expect(err.diagnostics).toContain("TS2322");
     expect(err.message).toContain("Canvas typecheck failed");
-    await expect(readFile(path.join(stagingDir, "bad", "bad.canvas.js"))).rejects.toThrow();
+    expect(await readdir(stagingDir)).toEqual([]);
+  });
+
+  it("stages each compile in its own directory and cleanup() removes it", async () => {
+    const [a, b] = await Promise.all([
+      compileCanvas({ source: GOOD, canvasId: "counter", stagingDir }),
+      compileCanvas({ source: GOOD, canvasId: "counter", stagingDir }),
+    ]);
+    expect(path.dirname(a.jsPath)).not.toBe(path.dirname(b.jsPath));
+    expect(a.sha256).toBe(b.sha256);
+    expect(await readdir(stagingDir)).toHaveLength(2);
+
+    await a.cleanup();
+    await a.cleanup();
+    expect(await readdir(stagingDir)).toEqual([path.basename(path.dirname(b.jsPath))]);
+    await b.cleanup();
+    expect(await readdir(stagingDir)).toEqual([]);
+  });
+
+  it("aborts a typecheck that exceeds the timeout and leaves no staging files", async () => {
+    const err = await compileCanvas({ source: GOOD, canvasId: "slow", stagingDir, timeoutMs: 0 }).catch((e) => e);
+    expect(err).toBeInstanceOf(CanvasCompileError);
+    expect(err.phase).toBe("typecheck");
+    expect(err.diagnostics).toContain("timed out after 0 ms");
+    expect(await readdir(stagingDir)).toEqual([]);
   });
 
   it("rejects imports that the viewer does not provide", async () => {

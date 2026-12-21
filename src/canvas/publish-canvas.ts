@@ -146,52 +146,58 @@ export async function publishCanvas(params: PublishCanvasParams): Promise<Publis
     deps.compile({ source, canvasId, stagingDir: settings.stagingDir }),
   );
 
-  const uploaded: SharingUploadResult = await stage("upload", () =>
-    deps.upload({
-      baseUrl: settings.sharingBaseUrl,
-      token: settings.sharingToken,
-      userId: settings.sharingUserId,
-      recipient: recipient.username,
-      fileName: compiled.fileName,
-      shareName: title,
-      bytes: compiled.js,
-      ttlMinutes: settings.ttlMinutes,
-    }),
-  );
+  try {
+    const uploaded: SharingUploadResult = await stage("upload", () =>
+      deps.upload({
+        baseUrl: settings.sharingBaseUrl,
+        token: settings.sharingToken,
+        userId: settings.sharingUserId,
+        recipient: recipient.username,
+        fileName: compiled.fileName,
+        shareName: title,
+        bytes: compiled.js,
+        ttlMinutes: settings.ttlMinutes,
+      }),
+    );
 
-  const expiresAt = deps.nowSec() + settings.ttlMinutes * 60;
-  const published = await stage("publish", async () => {
-    const template = buildCanvasRumorTemplate({
-      recipientPubkey: recipient.pubkey,
+    const expiresAt = deps.nowSec() + settings.ttlMinutes * 60;
+    const published = await stage("publish", async () => {
+      const template = buildCanvasRumorTemplate({
+        recipientPubkey: recipient.pubkey,
+        canvasId,
+        title,
+        url: uploaded.rawResourceUrl,
+        sha256: compiled.sha256,
+        summary,
+        expirationSec: expiresAt,
+        threadId,
+        parentRumorId: params.parentRumorId,
+        createdAtSec: deps.nowSec(),
+      });
+      return params.bus.sendCanvas(recipient.pubkey, template);
+    });
+
+    log?.info?.(
+      `canvas published rumorId=${published.rumorId} wrapId=${published.wrapId} ${tag}` +
+        ` recipient=${recipient.username} sha256=${compiled.sha256}`,
+    );
+
+    return {
       canvasId,
       title,
+      rumorId: published.rumorId,
+      wrapId: published.wrapId,
+      to: recipient.pubkey,
+      recipient: recipient.username,
       url: uploaded.rawResourceUrl,
       sha256: compiled.sha256,
-      summary,
-      expirationSec: expiresAt,
-      threadId,
-      parentRumorId: params.parentRumorId,
-      createdAtSec: deps.nowSec(),
+      ...(threadId ? { threadId } : {}),
+      expiresAt,
+      accountId: params.accountId,
+    };
+  } finally {
+    await compiled.cleanup().catch((err) => {
+      log?.warn?.(`canvas staging cleanup failed ${tag}: ${err instanceof Error ? err.message : String(err)}`);
     });
-    return params.bus.sendCanvas(recipient.pubkey, template);
-  });
-
-  log?.info?.(
-    `canvas published rumorId=${published.rumorId} wrapId=${published.wrapId} ${tag}` +
-      ` recipient=${recipient.username} sha256=${compiled.sha256}`,
-  );
-
-  return {
-    canvasId,
-    title,
-    rumorId: published.rumorId,
-    wrapId: published.wrapId,
-    to: recipient.pubkey,
-    recipient: recipient.username,
-    url: uploaded.rawResourceUrl,
-    sha256: compiled.sha256,
-    ...(threadId ? { threadId } : {}),
-    expiresAt,
-    accountId: params.accountId,
-  };
+  }
 }
