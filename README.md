@@ -175,7 +175,7 @@ Each agent npub should have their DM relay list published (kind 10050), it also 
 | `canvas.ttlMinutes` | integer | `10080` | top-level or account | Share lifetime in minutes, 1-10080 (7 days) |
 | `canvas.stagingDir` | string | `<os tmpdir>/openclaw-nostr-nip17-canvas-<uid>` | top-level or account | Scratch directory for compiling canvases (per-publish subdirectories, removed afterwards). An existing directory must be a real directory you own with mode `0700`, otherwise publishing fails with the fix named |
 | `canvas.allowedRawOrigins` | string[] | `[]` | top-level or account | Extra origins (e.g. `https://sharing.fambox`) the `rawResourceUrl` returned by Sharing may use; the `sharingBaseUrl` origin is always allowed. Installs whose Sharing returns a different public base (`SHARE_PUBLIC_BASE_URL`) must list it here. See [canvases](./docs/technical/canvases.md#rawresourceurl-origin-check) |
-| `canvas.sourceRoots` | string[] | unset (unrestricted) | top-level or account | Absolute directories a `publish_canvas` `sourcePath` must lie inside (checked after `realpath`, so symlinks cannot escape). Inline `source` is unaffected |
+| `canvas.sourceRoots` | string[] | unset (unrestricted) | top-level or account | Absolute directories a `publish_canvas` `sourcePath` must lie inside (checked after `realpath`, so symlinks cannot escape; the error never reveals where an out-of-root symlink points). Inline `source` is unaffected |
 | `accounts` | object | — | top-level | Named account overrides keyed by account id |
 
 `reactionToggle` keys (omit or set `true` to enable; set `false` to disable):

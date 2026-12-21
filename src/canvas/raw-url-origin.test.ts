@@ -5,6 +5,20 @@ const BASE = "https://sharing.fambox";
 const url = (origin: string) => `${origin}/api/share/tok/counter.canvas.js?raw`;
 
 describe("assertAllowedRawResourceUrl", () => {
+  it("returns the normalized WHATWG href of the URL it validated", () => {
+    const check = { sharingBaseUrl: BASE };
+    expect(assertAllowedRawResourceUrl({ ...check, rawResourceUrl: url(BASE) })).toBe(url(BASE));
+    expect(assertAllowedRawResourceUrl({ ...check, rawResourceUrl: "https://sharing.fambox/api/share/t/x\t.canvas\n.js?raw" })).toBe(
+      "https://sharing.fambox/api/share/t/x.canvas.js?raw",
+    );
+    expect(assertAllowedRawResourceUrl({ ...check, rawResourceUrl: "https://sharing.fambox\\api\\share\\t\\x.canvas.js" })).toBe(
+      "https://sharing.fambox/api/share/t/x.canvas.js",
+    );
+    expect(assertAllowedRawResourceUrl({ ...check, rawResourceUrl: "HTTPS://Sharing.Fambox:443/a b" })).toBe(
+      "https://sharing.fambox/a%20b",
+    );
+  });
+
   it("accepts the sharingBaseUrl origin", () => {
     expect(() => assertAllowedRawResourceUrl({ rawResourceUrl: url(BASE), sharingBaseUrl: `${BASE}/` })).not.toThrow();
   });
