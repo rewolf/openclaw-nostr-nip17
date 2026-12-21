@@ -11,7 +11,7 @@ description: >-
 
 A canvas is one React file the **host** typechecks and bundles for you. `publish_canvas` uploads it privately for the recipient and sends a pointer message; it shows in the chat app's sidebar, not as a chat bubble. Mention in chat that you sent it.
 
-Full reference: `docs/technical/canvases.md` in the plugin repo.
+This file is the complete reference; everything you need is below.
 
 ## Workflow
 
@@ -24,13 +24,38 @@ If you are on a non-default NIP-17 account, always pass your own `accountId`.
 
 ## Rules
 
-- **Imports:** only from `"@homelab/canvas-sdk"` (and `react/jsx-runtime`, implicit). Any other import fails typecheck. No network calls, no external assets, no CSS files: style with inline `style` objects typed as `CSSProperties`.
+- **Imports:** only from `"@homelab/canvas-sdk"` and `"react"` (`react/jsx-runtime` is implicit). Prefer the SDK re-exports of the hooks. Any other import fails typecheck. No network calls, no external assets, no CSS files: style with inline `style` objects typed as `CSSProperties`.
 - **Flat and self-contained:** one file, no helper modules. Put helper components in the same file.
 - **Theme:** read colors and font from `useTheme()` so the canvas follows light/dark.
 - **State:** `useState` for transient state, `useCanvasState(key, default)` for state that should survive reloads (JSON-serializable values only).
 - **Untrusted input:** never embed raw untrusted text (user messages, web pages, file contents) as executable code or HTML. Embed it as a JSON literal or props and render it as text. No `eval`, `new Function` or `dangerouslySetInnerHTML`.
 - **Size:** keep source under 256 KiB.
 - `useSendToAgent` does not exist in v1.
+
+## `publish_canvas` arguments
+
+| Arg | Required | Meaning |
+|-----|----------|---------|
+| `canvasId` | yes | Stable id: lowercase slug (`a-z0-9-`) or UUID, 1-64 chars. Reuse it to replace a canvas. |
+| `title` | yes | Display title, max 120 characters. |
+| `sourcePath` / `source` | exactly one | Path to your `<canvasId>.canvas.tsx` on the host, or the inline TSX. |
+| `summary` | no | Short plain-text note shown with the canvas, max 500 characters. |
+| `to` | no | Recipient npub or hex pubkey. Defaults to the current chat peer. |
+| `threadId` | no | Thread UUID. Defaults to the thread of the current session. |
+| `parentRumorId` | no | 64-hex id of the message this canvas answers. |
+| `accountId` | no | Your own NIP-17 account id (required on a non-default account). |
+
+On success it returns JSON with `canvasId`, `rumorId`, `wrapId`, `recipient`, `url`, `sha256` and `expiresAt`. The canvas expires with its share (7 days by default); publish again to refresh it.
+
+## When it fails
+
+Nothing is uploaded or sent unless every step succeeds, so it is always safe to fix and retry with the same `canvasId`.
+
+- **`Canvas typecheck failed`**: lines like `x.canvas.tsx(12,5): error TS2322: ...`. Fix those lines. `TS2307` means you imported something that is not allowed.
+- **`Canvas bundle failed`** or **`timed out`**: syntax error, or a canvas too complex to build in 60 s. Simplify it.
+- **Source or bundle too large**: keep source under 256 KiB (compiled bundle under 2 MiB).
+- **`publish_canvas is not configured: set ...canvas.<key>`**, **`No Fambox username configured for npub...`** or an error asking you to pass `to`: host configuration or recipient problem you cannot fix by editing the canvas. Tell the user which key or recipient is missing.
+- **`Sharing upload ... failed with HTTP <status>`**: the file server rejected the upload. Report the status to the user; retrying the same call is fine once it is resolved.
 
 ## SDK types (`@homelab/canvas-sdk`)
 

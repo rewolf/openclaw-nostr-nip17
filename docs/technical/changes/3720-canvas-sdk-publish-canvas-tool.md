@@ -58,8 +58,8 @@ Everything lives under `src/canvas/` so the subsystem can later be extracted int
 | Private upload, `expirationValue` `10080`, recipient from pubkey→username map, uses `rawResourceUrl` | Done (`sharing-upload.ts`, `canvas-recipient.ts`) |
 | Gift-wrapped 1059 → inner 1179 with required and optional tags, wall-clock `created_at` | Done (`canvas-rumor.ts`, `Nip17Bus.sendCanvas`) |
 | `publish_canvas` tool, same pattern as `set_expression`, logs ids and `d` tag | Done (`publish-canvas-tool.ts`, `index.ts`, manifest) |
-| Unit tests: rumor builder, recipient resolution, compile error propagation, hash, unwrap | Done (`src/canvas/*.test.ts`, 53 new tests; full suite of 282 green) |
-| Docs: `canvases.md` + agent skill | Done (`docs/technical/canvases.md`, `skills/publish-canvas/SKILL.md`, README) |
+| Unit tests: rumor builder, recipient resolution, compile error propagation, hash, unwrap | Done (`src/canvas/*.test.ts`; full suite of 290 green after send-back) |
+| Docs: `canvases.md` (incl. skill install section) + self-contained agent skill, shipped in the package, README config table | Done (`docs/technical/canvases.md`, `skills/publish-canvas/SKILL.md`, `package.json` `files`, README; re-checked after review send-back) |
 
 ## What shipped
 
@@ -75,5 +75,23 @@ Deviations from the plan as first written:
 - `sdk.d.ts` is a string constant (`sdk-types.ts`) rather than a separate `.d.ts` file, so it survives the single-file `dist/` bundle.
 - Added `canvas-config.ts` and the metadata preflight (not in the original table).
 - `sendCanvas` receives a built template rather than raw fields.
+
+### Review send-back (`needs_work`, documentation: Discoverability, plus recommended correctness items)
+
+Commits after the first review:
+
+5. `fix`: per-compile staging directory with `cleanup()` (removed on failure and after publish), 60 s limit on each compile step, npub/hex conflict rejection in `recipientUsers`, lockfile diff trimmed to the real changes (rollup `libc` arrays kept).
+6. `docs`: install section in `canvases.md`, `skills/**` added to `package.json` `files`, self-contained skill, README `canvas.*` config rows, this reconciliation.
+
+Mapping:
+
+- Install section, operator allowlist note: `canvases.md#install-the-skill`. Skill delivery: shipped in the package (`skills/**`) and also copyable from a checkout. This deviates from `topic-minutes` (not packaged); adding `skills/**` also ships `topic-minutes`, which is harmless and makes both skills installable from the package.
+- Skill usable without repo access: the repo-doc link is gone; the skill now has the tool argument table, result shape, an error/troubleshooting section and the SDK types. A test asserts it does not point at `docs/technical`.
+- README `canvas.*` rows and the stray blank line before the canvases bullet: fixed; a test asserts every key is listed.
+- Staging cleanup and same-`canvasId` concurrency: each compile gets its own `mkdtemp` directory (`<canvasId>-XXXXXX`). Because of this, `jsPath`/`sourcePath` now point into that unique directory.
+- tsc/esbuild timeouts: both steps limited to 60 s (typecheck via a TypeScript cancellation token, bundle via esbuild `context.cancel()`); the upload's 30 s timeout is now documented.
+- npub/hex duplicate: rejected when the usernames differ; identical usernames are accepted.
+- Skill import wording: now says `@homelab/canvas-sdk` and `react`.
+- Lockfile: regenerated and the rollup `libc` arrays restored (npm 10.9.9 drops them), so the diff is only the dependency move.
 
 Not covered by automated tests: live Sharing upload, live relay publish, and viewer rendering (see above). The pre-existing `tsc` errors from the missing `openclaw` SDK types are unchanged; the new tool file shows the same implicit-`ctx` error as `set-expression-tool.ts` for that reason.

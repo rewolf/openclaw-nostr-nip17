@@ -19,7 +19,6 @@ Private DMs for [OpenClaw](https://github.com/openclaw/openclaw) via [Nostr](htt
 - **Agent `message` tool** — agents can send ad-hoc DMs with `action=send` (cross-channel or to any npub/hex pubkey); see [outbound media](./docs/technical/outbound-media.md)
 - **Reply coalescing** — mid-turn assistant `block`s are held and a real `final` replaces them; tool-progress DMs (`⚠️ 🛠️ Exec failed`, …) are not published. If the turn ends silent (`NO_REPLY`), held blocks flush as one DM. See [delivery](./docs/technical/delivery.md).
 - **Agent expression (`set_expression`)** — send-only gift-wrapped kind-**1178** mood rumors (closed vocabulary) published as kind **1059** to the human chat peer. See [agent expression](./docs/technical/agent-expression.md).
-
 - **Canvases (`publish_canvas`)** — send-only interactive React views: the host typechecks and bundles one `.canvas.tsx`, uploads it as a private Fambox Sharing share for the recipient, and publishes a gift-wrapped kind-**1179** pointer. See [canvases](./docs/technical/canvases.md).
 
 ## Install
@@ -169,6 +168,12 @@ Each agent npub should have their DM relay list published (kind 10050), it also 
 | `threads.enabled` | boolean | `true` | top-level or account | When `false`, ignore `thread` tags and route all DMs to the main session |
 | `threads.inheritFromParent` | boolean | `true` | top-level or account | Inherit `thread` from a resolved parent rumor when the message has no `thread` tag |
 | `outboundMedia.localMediaGuidance` | string | — | top-level or account | Message shown to the agent when outbound media is not a public `http(s)` URL (local path, buffer, etc.) |
+| `canvas.sharingBaseUrl` | string | — | top-level or account | Fambox Sharing origin for `publish_canvas` uploads (required to use the tool). See [canvases](./docs/technical/canvases.md#configuration) |
+| `canvas.sharingToken` | string | — | top-level or account | The agent's own Fambox bearer for Sharing (required; never logged) |
+| `canvas.sharingUserId` | string | `agent` | top-level or account | Uploader id sent for API compatibility; Sharing derives ownership from the bearer |
+| `canvas.recipientUsers` | object | — | top-level or account | Nostr pubkey (hex or npub) → Fambox username that may open the private share (required; replaced as a whole per account) |
+| `canvas.ttlMinutes` | integer | `10080` | top-level or account | Share lifetime in minutes, 1-10080 (7 days) |
+| `canvas.stagingDir` | string | `<os tmpdir>/openclaw-nostr-nip17-canvas` | top-level or account | Scratch directory for compiling canvases (per-publish subdirectories, removed afterwards) |
 | `accounts` | object | — | top-level | Named account overrides keyed by account id |
 
 `reactionToggle` keys (omit or set `true` to enable; set `false` to disable):

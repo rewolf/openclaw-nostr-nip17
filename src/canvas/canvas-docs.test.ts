@@ -22,6 +22,21 @@ describe("canvas docs stay in sync with the SDK declaration", () => {
     expect(readme).toContain("skills/publish-canvas/SKILL.md");
   });
 
+  it("README documents every canvas.* config key", () => {
+    const readme = read("README.md");
+    for (const key of ["sharingBaseUrl", "sharingToken", "sharingUserId", "recipientUsers", "ttlMinutes", "stagingDir"]) {
+      expect(readme).toContain(`| \`canvas.${key}\``);
+    }
+  });
+
+  it("the skill ships in the package and is self-contained", () => {
+    const pkg = JSON.parse(read("package.json")) as { files: string[] };
+    expect(pkg.files).toContain("skills/**");
+    const skill = read("skills/publish-canvas/SKILL.md");
+    expect(skill).not.toContain("docs/technical");
+    expect(read("docs/technical/canvases.md")).toContain("## Install the skill");
+  });
+
   it("the skill's example canvas typechecks and bundles", async () => {
     const match = /```tsx\n([\s\S]*?)```/.exec(read("skills/publish-canvas/SKILL.md"));
     expect(match).not.toBeNull();

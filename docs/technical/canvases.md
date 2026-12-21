@@ -8,7 +8,24 @@ Everything lives in `src/canvas/` with narrow seams into the rest of the plugin 
 
 Viewer side (PWA, Dexie cache, sandboxed iframe runner) is a separate story on `nostr-chat`. Inbound kind-1179 handling in this plugin is out of scope.
 
-Agent-facing guide: [skills/publish-canvas/SKILL.md](../../skills/publish-canvas/SKILL.md).
+Agent-facing guide: [skills/publish-canvas/SKILL.md](../../skills/publish-canvas/SKILL.md) (install it as described [below](#install-the-skill)).
+
+## Install the skill
+
+The `publish-canvas` skill teaches the agent the SDK, the `publish_canvas` arguments and the authoring rules. It is self-contained (the agent does not need this repo). `skills/**` ships in the npm package (`package.json` `files`) as well as in a repo checkout.
+
+1. Copy the skill into the agent workspace:
+
+```bash
+mkdir -p ~/.openclaw/workspace/skills/publish-canvas
+cp /path/to/nostr-nip17/skills/publish-canvas/SKILL.md \
+  ~/.openclaw/workspace/skills/publish-canvas/
+```
+
+`/path/to/nostr-nip17` is the repo checkout, or the installed package directory (the one containing `openclaw.plugin.json`).
+
+2. Configure the [`canvas` block](#configuration).
+3. Allowlist the optional `publish_canvas` tool (see [`publish_canvas` tool](#publish_canvas-tool)); without it the agent cannot call the tool even when the skill is installed.
 
 ## Pipeline
 
@@ -33,13 +50,13 @@ A compile error aborts before any upload; an upload error aborts before any publ
 
 ## Compiler
 
-For each publish the plugin stages `<stagingDir>/<canvasId>/` containing `<canvasId>.canvas.tsx`, `sdk.d.ts` and a generated `tsconfig.json` (strict, DOM, `jsx: react-jsx`, `noEmit`, `types: []`). It then:
+Each publish stages its own `<stagingDir>/<canvasId>-XXXXXX/` directory (unique per call, so concurrent publishes of one `canvasId` never share files) containing `<canvasId>.canvas.tsx`, `sdk.d.ts` and a generated `tsconfig.json` (strict, DOM, `jsx: react-jsx`, `noEmit`, `types: []`). It then:
 
-1. Typechecks with the TypeScript compiler API against that tsconfig (equivalent to `tsc --noEmit`). Only `@homelab/canvas-sdk` and React's types resolve, so an import of anything else fails here. Diagnostics are returned to the agent as `<file>(line,col): error TSxxxx: message`.
+1. Typechecks with the TypeScript compiler API against that tsconfig (equivalent to `tsc --noEmit`). Only `@homelab/canvas-sdk` and `react` (types) resolve, so an import of anything else fails here. Diagnostics are returned to the agent as `<file>(line,col): error TSxxxx: message`.
 2. Bundles with esbuild: `--bundle --format=cjs --jsx=automatic --platform=browser --target=es2022 --external:react --external:react/jsx-runtime --external:@homelab/canvas-sdk`.
 3. Computes SHA-256 hex over the exact compiled `<canvasId>.canvas.js` bytes (the same bytes that are uploaded).
 
-Limits: 256 KiB source, 2 MiB bundle.
+Limits: 256 KiB source, 2 MiB bundle, and 60 s for each of the typecheck and bundle steps (a step that exceeds it fails with a `CanvasCompileError` saying it timed out). The staging directory is removed when the publish ends (success or failure); a failed compile removes it immediately. The Sharing upload has its own 30 s timeout.
 
 `typescript`, `esbuild` and `@types/react` are runtime `dependencies` (the host compiles at publish time), imported lazily so plugin start-up is not slowed.
 
@@ -137,7 +154,7 @@ Optional `canvas` block on the channel config and/or per account (account values
 }
 ```
 
-`sharingBaseUrl`, `sharingToken` and a non-empty `recipientUsers` are required; each missing key is named in the error. The token is the agent's own identity (grant it only what uploading shares needs) and is never logged or included in tool results.
+`sharingBaseUrl`, `sharingToken` and a non-empty `recipientUsers` are required; each missing key is named in the error. Map each pubkey once: the same pubkey written as both npub and hex with different usernames is rejected (the same username twice is fine). The token is the agent's own identity (grant it only what uploading shares needs) and is never logged or included in tool results.
 
 ### Recipient resolution
 
