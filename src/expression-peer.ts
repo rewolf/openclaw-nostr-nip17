@@ -12,14 +12,26 @@ export function extractDirectPeerFromSessionKey(sessionKey: string | undefined |
   return match?.[1]?.toLowerCase();
 }
 
+function uniquePubkeys(entries: readonly (string | number)[] | null | undefined): string[] {
+  const candidates = (entries ?? [])
+    .map((entry) => String(entry).trim())
+    .filter((entry) => entry && isValidPubkey(entry))
+    .map((entry) => normalizePubkey(entry));
+  return [...new Set(candidates)];
+}
+
 /**
- * Resolve the gift-wrap recipient for set_expression.
- * Preference: explicit `to` → session direct peer → sole allowFrom pubkey.
+ * Resolve the gift-wrap recipient for a send-only agent tool (set_expression, publish_canvas).
+ * Preference: explicit `to` → session direct peer → sole allowFrom pubkey → sole `fallbackPubkeys` entry.
  */
 export function resolveExpressionRecipient(params: {
   to?: unknown;
   sessionKey?: string | null;
   allowFrom?: readonly (string | number)[] | null;
+  /** Last resort when allowFrom is not a single pubkey (e.g. the sole canvas recipient mapping). */
+  fallbackPubkeys?: readonly string[] | null;
+  /** Tool name used in the error message. */
+  toolName?: string;
 }): string {
   if (typeof params.to === "string" && params.to.trim()) {
     return normalizePubkey(params.to);
@@ -30,17 +42,17 @@ export function resolveExpressionRecipient(params: {
     return fromSession;
   }
 
-  const candidates = (params.allowFrom ?? [])
-    .map((entry) => String(entry).trim())
-    .filter((entry) => entry && isValidPubkey(entry))
-    .map((entry) => normalizePubkey(entry));
+  const fromAllowFrom = uniquePubkeys(params.allowFrom);
+  if (fromAllowFrom.length === 1) {
+    return fromAllowFrom[0]!;
+  }
 
-  const unique = [...new Set(candidates)];
-  if (unique.length === 1) {
-    return unique[0]!;
+  const fromFallback = uniquePubkeys(params.fallbackPubkeys);
+  if (fromFallback.length === 1) {
+    return fromFallback[0]!;
   }
 
   throw new Error(
-    "set_expression requires `to` (npub/hex), a nostr-nip17 direct session peer, or exactly one allowFrom pubkey",
+    `${params.toolName ?? "set_expression"} requires \`to\` (npub/hex), a nostr-nip17 direct session peer, or exactly one allowFrom pubkey`,
   );
 }
