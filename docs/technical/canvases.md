@@ -52,9 +52,11 @@ A compile error aborts before any upload; an upload error aborts before any publ
 
 Each publish stages its own `<stagingDir>/<canvasId>-XXXXXX/` directory (unique per call, so concurrent publishes of one `canvasId` never share files) containing `<canvasId>.canvas.tsx`, `sdk.d.ts` and a generated `tsconfig.json` (strict, DOM, `jsx: react-jsx`, `noEmit`, `types: []`). It then:
 
-1. Typechecks with the TypeScript compiler API against that tsconfig (equivalent to `tsc --noEmit`). Only `@homelab/canvas-sdk` and `react` (types) resolve, so an import of anything else fails here. Diagnostics are returned to the agent as `<file>(line,col): error TSxxxx: message`.
-2. Bundles with esbuild: `--bundle --format=cjs --jsx=automatic --platform=browser --target=es2022 --external:react --external:react/jsx-runtime --external:@homelab/canvas-sdk`.
+1. Typechecks with the TypeScript compiler API against that tsconfig (equivalent to `tsc --noEmit`). Only `@homelab/canvas-sdk` and `react` (types) resolve, so an import of anything else normally fails here with a clear diagnostic. Diagnostics are returned to the agent as `<file>(line,col): error TSxxxx: message`. The typecheck is **not** a security boundary: `// @ts-ignore` or `// @ts-expect-error` silences it.
+2. Bundles with esbuild: `--bundle --format=cjs --jsx=automatic --platform=browser --target=es2022 --external:react --external:react/jsx-runtime --external:@homelab/canvas-sdk`. **Import confinement is enforced here**, by an esbuild `onResolve` plugin (`canvasConfinementPlugin`): the only things that resolve are the staged entry file and the three externals. Every other specifier (absolute path, `../` path, `file:` URL, bare package name, or a dynamic `import()`/`require()` of any of those) fails the `bundle` phase with `Import "<specifier>" is not allowed in a canvas`, before esbuild reads any file. The bundler therefore cannot inline host files (for example a `.json` or `.ts` outside the staging directory) into the uploaded bundle, with or without a passing typecheck. The error names the specifier only and never includes content from the rejected target.
 3. Computes SHA-256 hex over the exact compiled `<canvasId>.canvas.js` bytes (the same bytes that are uploaded).
+
+The default staging root `<os tmpdir>/openclaw-nostr-nip17-canvas` is created owner-only (mode `0700`) when missing, and each per-compile directory is `0700` too. If you point `stagingDir` at an existing directory, its permissions are left as they are, so use a directory only the plugin's user can read.
 
 Limits: 256 KiB source, 2 MiB bundle, and 60 s for each of the typecheck and bundle steps (a step that exceeds it fails with a `CanvasCompileError` saying it timed out). The staging directory is removed when the publish ends (success or failure); a failed compile removes it immediately. The Sharing upload has its own 30 s timeout.
 
@@ -169,7 +171,7 @@ Optional tool, declared in `openclaw.plugin.json` (`contracts.tools`, `toolMetad
 |-----|----------|---------|
 | `canvasId` | yes | stable id (`d` tag) |
 | `title` | yes | display title |
-| `sourcePath` / `source` | exactly one | path to a `.canvas.tsx` on the host, or inline TSX |
+| `sourcePath` / `source` | exactly one | path to a `.canvas.tsx` on the host, or inline TSX. The path is resolved with `realpath` and must resolve to a regular file ending in `.canvas.tsx` (a symlink to any other file is rejected). It may point anywhere the plugin process can read, so only grant `publish_canvas` to agents you already trust with that filesystem access |
 | `summary` | no | rumor `content` |
 | `to` | no | recipient npub/hex |
 | `threadId` | no | thread UUID override |

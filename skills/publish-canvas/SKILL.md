@@ -24,7 +24,7 @@ If you are on a non-default NIP-17 account, always pass your own `accountId`.
 
 ## Rules
 
-- **Imports:** only from `"@homelab/canvas-sdk"` and `"react"` (`react/jsx-runtime` is implicit). Prefer the SDK re-exports of the hooks. Any other import fails typecheck. No network calls, no external assets, no CSS files: style with inline `style` objects typed as `CSSProperties`.
+- **Imports:** only from `"@homelab/canvas-sdk"` and `"react"` (`react/jsx-runtime` is implicit). Prefer the SDK re-exports of the hooks. Any other import is rejected: the typecheck reports it (`TS2307`), and the bundler refuses it even if you add `// @ts-ignore`, so do not try to work around it (`Import "..." is not allowed in a canvas`). No network calls, no external assets, no CSS files: style with inline `style` objects typed as `CSSProperties`.
 - **Flat and self-contained:** one file, no helper modules. Put helper components in the same file.
 - **Theme:** read colors and font from `useTheme()` so the canvas follows light/dark.
 - **State:** `useState` for transient state, `useCanvasState(key, default)` for state that should survive reloads (JSON-serializable values only).
@@ -38,7 +38,7 @@ If you are on a non-default NIP-17 account, always pass your own `accountId`.
 |-----|----------|---------|
 | `canvasId` | yes | Stable id: lowercase slug (`a-z0-9-`) or UUID, 1-64 chars. Reuse it to replace a canvas. |
 | `title` | yes | Display title, max 120 characters. |
-| `sourcePath` / `source` | exactly one | Path to your `<canvasId>.canvas.tsx` on the host, or the inline TSX. |
+| `sourcePath` / `source` | exactly one | Path to your `<canvasId>.canvas.tsx` on the host (it must be, or be a symlink to, a `.canvas.tsx` file), or the inline TSX. |
 | `summary` | no | Short plain-text note shown with the canvas, max 500 characters. |
 | `to` | no | Recipient npub or hex pubkey. Defaults to the current chat peer. |
 | `threadId` | no | Thread UUID. Defaults to the thread of the current session. |
@@ -52,6 +52,7 @@ On success it returns JSON with `canvasId`, `rumorId`, `wrapId`, `recipient`, `u
 Nothing is uploaded or sent unless every step succeeds, so it is always safe to fix and retry with the same `canvasId`.
 
 - **`Canvas typecheck failed`**: lines like `x.canvas.tsx(12,5): error TS2322: ...`. Fix those lines. `TS2307` means you imported something that is not allowed.
+- **`Canvas bundle failed` / `Import "..." is not allowed in a canvas`**: the file imports something other than `@homelab/canvas-sdk` or `react` (a path, URL or package). Remove the import and put the code in the canvas file itself. `// @ts-ignore` does not help.
 - **`Canvas bundle failed`** or **`timed out`**: syntax error, or a canvas too complex to build in 60 s. Simplify it.
 - **Source or bundle too large**: keep source under 256 KiB (compiled bundle under 2 MiB).
 - **`publish_canvas is not configured: set ...canvas.<key>`**, **`No Fambox username configured for npub...`** or an error asking you to pass `to`: host configuration or recipient problem you cannot fix by editing the canvas. Tell the user which key or recipient is missing.
