@@ -182,17 +182,20 @@ describe("publishCanvas", () => {
     const publishWithUrl = async (rawResourceUrl: string, overrides: Partial<ResolvedCanvasSettings> = {}) => {
       const h = makeHarness();
       h.upload.mockResolvedValueOnce({ rawResourceUrl, shareToken: "tok" });
-      const result = await publishCanvas({
-        ...baseParams,
-        settings: { ...settings, ...overrides },
-        bus: h.bus,
-        deps: h.deps,
-        log: h.log,
-      }).then(
-        (details) => ({ details }),
-        (error: Error) => ({ error }),
-      );
-      return { h, ...result };
+      let details: Awaited<ReturnType<typeof publishCanvas>> | undefined;
+      let error: Error | undefined;
+      try {
+        details = await publishCanvas({
+          ...baseParams,
+          settings: { ...settings, ...overrides },
+          bus: h.bus,
+          deps: h.deps,
+          log: h.log,
+        });
+      } catch (err) {
+        error = err as Error;
+      }
+      return { h, details, error };
     };
 
     it("publishes when the URL is on the sharingBaseUrl origin", async () => {

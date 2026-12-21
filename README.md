@@ -157,7 +157,7 @@ Each agent npub should have their DM relay list published (kind 10050), it also 
 
 | Option | Type | Default | Scope | Description |
 |--------|------|---------|-------|-------------|
-| `privateKey` | string | — | top-level or account | Nostr private key in `nsec` or 64-char hex format |
+| `privateKey` | string | — | top-level or account | Nostr private key in `nsec` or 64-char hex format (marked sensitive in the plugin manifest) |
 | `relays` | string[] | `["wss://relay.damus.io", "wss://nos.lol"]` | top-level or account | Relay URLs used for inbox/outbox |
 | `discoveryRelays` | string[] | public discovery relays (see below) | top-level or account | Extra relays for kind-10050 publish/query. Set to `[]` for **private relay only** — no public relay contact |
 | `dmPolicy` | string | framework default | top-level or account | `"pairing"`, `"allowlist"`, `"open"`, or `"disabled"` |
@@ -169,11 +169,13 @@ Each agent npub should have their DM relay list published (kind 10050), it also 
 | `threads.inheritFromParent` | boolean | `true` | top-level or account | Inherit `thread` from a resolved parent rumor when the message has no `thread` tag |
 | `outboundMedia.localMediaGuidance` | string | — | top-level or account | Message shown to the agent when outbound media is not a public `http(s)` URL (local path, buffer, etc.) |
 | `canvas.sharingBaseUrl` | string | — | top-level or account | Fambox Sharing origin for `publish_canvas` uploads (required to use the tool). See [canvases](./docs/technical/canvases.md#configuration) |
-| `canvas.sharingToken` | string | — | top-level or account | The agent's own Fambox bearer for Sharing (required; never logged) |
+| `canvas.sharingToken` | string | — | top-level or account | The agent's own Fambox bearer for Sharing (required; never logged; marked sensitive in the plugin manifest) |
 | `canvas.sharingUserId` | string | `agent` | top-level or account | Uploader id sent for API compatibility; Sharing derives ownership from the bearer |
 | `canvas.recipientUsers` | object | — | top-level or account | Nostr pubkey (hex or npub) → Fambox username that may open the private share (required; replaced as a whole per account) |
 | `canvas.ttlMinutes` | integer | `10080` | top-level or account | Share lifetime in minutes, 1-10080 (7 days) |
-| `canvas.stagingDir` | string | `<os tmpdir>/openclaw-nostr-nip17-canvas` | top-level or account | Scratch directory for compiling canvases (per-publish subdirectories, removed afterwards) |
+| `canvas.stagingDir` | string | `<os tmpdir>/openclaw-nostr-nip17-canvas-<uid>` | top-level or account | Scratch directory for compiling canvases (per-publish subdirectories, removed afterwards). An existing directory must be a real directory you own with mode `0700`, otherwise publishing fails with the fix named |
+| `canvas.allowedRawOrigins` | string[] | `[]` | top-level or account | Extra origins (e.g. `https://sharing.fambox`) the `rawResourceUrl` returned by Sharing may use; the `sharingBaseUrl` origin is always allowed. Installs whose Sharing returns a different public base (`SHARE_PUBLIC_BASE_URL`) must list it here. See [canvases](./docs/technical/canvases.md#rawresourceurl-origin-check) |
+| `canvas.sourceRoots` | string[] | unset (unrestricted) | top-level or account | Absolute directories a `publish_canvas` `sourcePath` must lie inside (checked after `realpath`, so symlinks cannot escape). Inline `source` is unaffected |
 | `accounts` | object | — | top-level | Named account overrides keyed by account id |
 
 `reactionToggle` keys (omit or set `true` to enable; set `false` to disable):
