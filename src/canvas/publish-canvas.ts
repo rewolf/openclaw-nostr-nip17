@@ -10,8 +10,10 @@ import {
   normalizeCanvasTitle,
   type CanvasRumorTemplate,
 } from "./canvas-rumor.js";
-import { compileCanvas, type CompiledCanvas } from "./compiler.js";
+import { assertCanvasSourceSize, compileCanvas, type CompiledCanvas } from "./compiler.js";
+import { assertAllowedRawResourceUrl } from "./raw-url-origin.js";
 import { uploadCanvasBundle, type SharingUploadResult } from "./sharing-upload.js";
+import { assertInsideSourceRoots } from "./source-roots.js";
 
 export interface PublishCanvasLog {
   info?: (msg: string) => void;
@@ -74,8 +76,34 @@ export type PublishCanvasDetails = {
   accountId: string;
 };
 
-/** Load the canvas source from the inline string or a `.canvas.tsx` path (exactly one). */
-export async function readCanvasSource(params: { source?: string; sourcePath?: string }): Promise<string> {
+/** File-system calls `readCanvasSource` makes; overridable so tests can prove an oversize file is never read. */
+export interface CanvasSourceIo {
+  realpath: (path: string) => Promise<string>;
+  stat: (path: string) => Promise<{ isFile(): boolean; size: number }>;
+  readFile: (path: string) => Promise<Buffer>;
+}
+
+const defaultSourceIo: CanvasSourceIo = { realpath, stat, readFile };
+
+export interface ReadCanvasSourceOptions {
+  /** `canvas.sourceRoots`; when set, a `sourcePath` must resolve inside one of them. */
+  sourceRoots?: readonly string[];
+  io?: Partial<CanvasSourceIo>;
+}
+
+/**
+ * Load the canvas source from the inline string or a `.canvas.tsx` path (exactly one).
+ *
+ * A `sourcePath` is `realpath`'d, confined to `sourceRoots` when configured, and `stat`ed so an
+ * oversize file is rejected before it is read. The post-read check stays as a backstop for a file
+ * that grew between `stat` and `read`. Inline `source` is neither root-confined nor size-checked
+ * here (`compileCanvas` enforces the cap on it).
+ */
+export async function readCanvasSource(
+  params: { source?: string; sourcePath?: string },
+  options: ReadCanvasSourceOptions = {},
+): Promise<string> {
+  const io = { ...defaultSourceIo, ...options.io };
   const hasSource = typeof params.source === "string" && params.source.length > 0;
   const hasPath = typeof params.sourcePath === "string" && params.sourcePath.trim().length > 0;
   if (hasSource === hasPath) {
@@ -89,14 +117,20 @@ export async function readCanvasSource(params: { source?: string; sourcePath?: s
   }
   try {
     // Resolve symlinks first: `x.canvas.tsx -> /etc/passwd` must not be read as canvas source.
-    const resolved = await realpath(sourcePath);
+    const resolved = await io.realpath(sourcePath);
     if (!resolved.endsWith(".canvas.tsx")) {
       throw new Error(`it resolves to "${resolved}", which is not a .canvas.tsx file (symlinks must point at one)`);
     }
-    if (!(await stat(resolved)).isFile()) {
+    // After realpath, so a symlink inside a root that points outside it is rejected.
+    await assertInsideSourceRoots(resolved, options.sourceRoots);
+    const info = await io.stat(resolved);
+    if (!info.isFile()) {
       throw new Error(`it resolves to "${resolved}", which is not a regular file`);
     }
-    return await readFile(resolved, "utf8");
+    assertCanvasSourceSize(info.size);
+    const text = await io.readFile(resolved);
+    assertCanvasSourceSize(text.byteLength);
+    return text.toString("utf8");
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     throw new Error(`Could not read canvas sourcePath ${sourcePath}: ${reason}`);
@@ -148,7 +182,7 @@ export async function publishCanvas(params: PublishCanvasParams): Promise<Publis
     parentRumorId: params.parentRumorId,
   });
 
-  const source = await readCanvasSource(params);
+  const source = await readCanvasSource(params, { sourceRoots: settings.sourceRoots });
 
   const compiled: CompiledCanvas = await stage("compile", () =>
     deps.compile({ source, canvasId, stagingDir: settings.stagingDir }),
@@ -167,6 +201,21 @@ export async function publishCanvas(params: PublishCanvasParams): Promise<Publis
         ttlMinutes: settings.ttlMinutes,
       }),
     );
+
+    // Before anything is published: the pointer must only name an origin we trust. On failure the
+    // private share just uploaded is not deleted; it expires with its TTL.
+    await stage("url-check", async () => {
+      try {
+        assertAllowedRawResourceUrl({
+          rawResourceUrl: uploaded.rawResourceUrl,
+          sharingBaseUrl: settings.sharingBaseUrl,
+          allowedRawOrigins: settings.allowedRawOrigins,
+        });
+      } catch (err) {
+        log?.warn?.(`canvas share uploaded but not published (expires via ttl) ${tag}`);
+        throw err;
+      }
+    });
 
     const expiresAt = deps.nowSec() + settings.ttlMinutes * 60;
     const published = await stage("publish", async () => {

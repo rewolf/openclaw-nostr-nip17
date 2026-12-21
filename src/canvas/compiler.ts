@@ -14,6 +14,13 @@ export const MAX_CANVAS_BUNDLE_BYTES = 2 * 1024 * 1024;
 /** Upper bound for each compile step (typecheck, bundle) so a pathological canvas cannot hang a publish. */
 export const DEFAULT_CANVAS_COMPILE_TIMEOUT_MS = 60_000;
 
+/** Throw the (stable-wording) size error when `bytes` exceeds the source cap. */
+export function assertCanvasSourceSize(bytes: number): void {
+  if (bytes > MAX_CANVAS_SOURCE_BYTES) {
+    throw new Error(`Canvas source is ${bytes} bytes; the limit is ${MAX_CANVAS_SOURCE_BYTES}`);
+  }
+}
+
 export type CanvasCompilePhase = "typecheck" | "bundle";
 
 function timeoutDiagnostics(phase: CanvasCompilePhase, timeoutMs: number): string {
@@ -242,9 +249,7 @@ export async function compileCanvas(params: {
   if (!params.source.trim()) {
     throw new Error("Canvas source is empty");
   }
-  if (sourceBytes > MAX_CANVAS_SOURCE_BYTES) {
-    throw new Error(`Canvas source is ${sourceBytes} bytes; the limit is ${MAX_CANVAS_SOURCE_BYTES}`);
-  }
+  assertCanvasSourceSize(sourceBytes);
   const timeoutMs = params.timeoutMs ?? DEFAULT_CANVAS_COMPILE_TIMEOUT_MS;
 
   const stagingRoot = path.resolve(params.stagingDir);

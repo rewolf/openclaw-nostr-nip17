@@ -1,11 +1,11 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateSecretKey, getPublicKey } from "nostr-tools";
 import { createRumor, createSeal, createWrap, unwrapEvent } from "nostr-tools/nip59";
 import type { ResolvedCanvasSettings } from "./canvas-config.js";
-import { CanvasCompileError, type CompiledCanvas } from "./compiler.js";
+import { CanvasCompileError, MAX_CANVAS_SOURCE_BYTES, compileCanvas, type CompiledCanvas } from "./compiler.js";
 import { publishCanvas, readCanvasSource, type CanvasPublishBus } from "./publish-canvas.js";
 import { SharingUploadError } from "./sharing-upload.js";
 
@@ -22,6 +22,7 @@ const settings: ResolvedCanvasSettings = {
   recipientUsers: { [ANDREW]: "rewolf" },
   ttlMinutes: 10080,
   stagingDir: "/tmp/unused",
+  allowedRawOrigins: [],
 };
 
 const cleanup = vi.fn(async () => {});
@@ -177,6 +178,62 @@ describe("publishCanvas", () => {
     }
   });
 
+  describe("rawResourceUrl origin check", () => {
+    const publishWithUrl = async (rawResourceUrl: string, overrides: Partial<ResolvedCanvasSettings> = {}) => {
+      const h = makeHarness();
+      h.upload.mockResolvedValueOnce({ rawResourceUrl, shareToken: "tok" });
+      const result = await publishCanvas({
+        ...baseParams,
+        settings: { ...settings, ...overrides },
+        bus: h.bus,
+        deps: h.deps,
+        log: h.log,
+      }).then(
+        (details) => ({ details }),
+        (error: Error) => ({ error }),
+      );
+      return { h, ...result };
+    };
+
+    it("publishes when the URL is on the sharingBaseUrl origin", async () => {
+      const { h, details } = await publishWithUrl("https://sharing.fambox/api/share/t/x.canvas.js?raw");
+      expect(details?.url).toBe("https://sharing.fambox/api/share/t/x.canvas.js?raw");
+      expect(h.sendCanvas).toHaveBeenCalledTimes(1);
+    });
+
+    it("publishes when the URL is on an allowlisted foreign origin", async () => {
+      const { h, error } = await publishWithUrl("https://share.example.org/api/share/t/x.canvas.js?raw", {
+        allowedRawOrigins: ["https://share.example.org"],
+      });
+      expect(error).toBeUndefined();
+      expect(h.sendCanvas).toHaveBeenCalledTimes(1);
+    });
+
+    it("aborts before publishing for a non-allowlisted origin and names the setting", async () => {
+      const { h, error } = await publishWithUrl("https://evil.example/api/share/t/x.canvas.js?raw");
+      expect(error?.message).toContain("https://evil.example");
+      expect(error?.message).toContain("canvas.allowedRawOrigins");
+      expect(h.sendCanvas).not.toHaveBeenCalled();
+      expect(h.log.error.mock.calls[0]![0]).toContain("canvas url-check failed d=counter");
+      expect(h.log.warn.mock.calls[0]![0]).toContain("expires via ttl");
+      expect(cleanup).toHaveBeenCalledTimes(1);
+    });
+
+    it("aborts before publishing when the URL carries userinfo", async () => {
+      const { h, error } = await publishWithUrl("https://user:pw@sharing.fambox/api/share/t/x.canvas.js?raw");
+      expect(error?.message).toMatch(/credentials/);
+      expect(h.sendCanvas).not.toHaveBeenCalled();
+    });
+
+    it("accepts an http: URL on an http: sharingBaseUrl (LAN)", async () => {
+      const { h, error } = await publishWithUrl("http://192.168.1.20:3000/api/share/t/x.canvas.js?raw", {
+        sharingBaseUrl: "http://192.168.1.20:3000",
+      });
+      expect(error).toBeUndefined();
+      expect(h.sendCanvas).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("logs and rethrows a publish failure after upload", async () => {
     const h = makeHarness();
     h.sendCanvas.mockRejectedValueOnce(new Error("relays down"));
@@ -271,5 +328,84 @@ describe("readCanvasSource", () => {
     const asDir = path.join(dir, "dir.canvas.tsx");
     await mkdir(asDir);
     await expect(readCanvasSource({ sourcePath: asDir })).rejects.toThrow(/not a regular file/);
+  });
+
+  describe("size cap", () => {
+    const over = MAX_CANVAS_SOURCE_BYTES + 1;
+
+    it("rejects an oversize file from its stat size without reading it", async () => {
+      const file = path.join(dir, "big.canvas.tsx");
+      await writeFile(file, "x".repeat(over));
+      const readFile = vi.fn(async () => Buffer.from("never"));
+      const err = await readCanvasSource({ sourcePath: file }, { io: { readFile } }).catch((e) => e);
+      expect(err.message).toContain(`Canvas source is ${over} bytes; the limit is ${MAX_CANVAS_SOURCE_BYTES}`);
+      expect(readFile).not.toHaveBeenCalled();
+    });
+
+    it("accepts a file exactly at the cap", async () => {
+      const file = path.join(dir, "edge.canvas.tsx");
+      await writeFile(file, "x".repeat(MAX_CANVAS_SOURCE_BYTES));
+      expect((await readCanvasSource({ sourcePath: file })).length).toBe(MAX_CANVAS_SOURCE_BYTES);
+    });
+
+    it("still rejects when the file grew after stat (post-read backstop)", async () => {
+      const file = path.join(dir, "grew.canvas.tsx");
+      await writeFile(file, "small");
+      const readFile = vi.fn(async () => Buffer.alloc(over));
+      await expect(readCanvasSource({ sourcePath: file }, { io: { readFile } })).rejects.toThrow(/the limit is 262144/);
+      expect(readFile).toHaveBeenCalledTimes(1);
+    });
+
+    it("still rejects an oversize inline source (at compile)", async () => {
+      const source = "x".repeat(over);
+      expect(await readCanvasSource({ source })).toBe(source);
+      await expect(compileCanvas({ source, canvasId: "big", stagingDir: dir })).rejects.toThrow(
+        /the limit is 262144/,
+      );
+    });
+  });
+
+  describe("sourceRoots", () => {
+    let root: string;
+    let outside: string;
+    beforeEach(async () => {
+      root = await realpath(await mkdtemp(path.join(os.tmpdir(), "canvas-root-")));
+      outside = await realpath(await mkdtemp(path.join(os.tmpdir(), "canvas-outside-")));
+    });
+    afterEach(async () => {
+      await rm(root, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    });
+
+    it("reads a file inside a configured root", async () => {
+      const file = path.join(root, "in.canvas.tsx");
+      await writeFile(file, "const a = 1");
+      expect(await readCanvasSource({ sourcePath: file }, { sourceRoots: [root] })).toBe("const a = 1");
+    });
+
+    it("rejects a file outside every root without reading it", async () => {
+      const file = path.join(outside, "out.canvas.tsx");
+      await writeFile(file, "const a = 1");
+      const readFile = vi.fn(async () => Buffer.from("never"));
+      const err = await readCanvasSource({ sourcePath: file }, { sourceRoots: [root], io: { readFile } }).catch((e) => e);
+      expect(err.message).toContain("canvas.sourceRoots");
+      expect(readFile).not.toHaveBeenCalled();
+    });
+
+    it("rejects a symlink inside the root that escapes it", async () => {
+      await writeFile(path.join(outside, "secret.canvas.tsx"), "const secret = 1");
+      const link = path.join(root, "link.canvas.tsx");
+      await symlink(path.join(outside, "secret.canvas.tsx"), link);
+      await expect(readCanvasSource({ sourcePath: link }, { sourceRoots: [root] })).rejects.toThrow(
+        /canvas\.sourceRoots/,
+      );
+    });
+
+    it("leaves inline source and unset roots unaffected", async () => {
+      expect(await readCanvasSource({ source: "const i = 1" }, { sourceRoots: [root] })).toBe("const i = 1");
+      const file = path.join(outside, "free.canvas.tsx");
+      await writeFile(file, "const f = 1");
+      expect(await readCanvasSource({ sourcePath: file })).toBe("const f = 1");
+    });
   });
 });
