@@ -44,6 +44,7 @@ import {
 } from "./inbound-parent-context.js";
 import { retryRelayPublishes } from "./publish-retry.js";
 import { buildExpressionRumorTemplate } from "./expression-rumor.js";
+import type { CanvasRumorTemplate } from "./canvas/canvas-rumor.js";
 
 export const DEFAULT_RELAYS = ["wss://relay.damus.io", "wss://nos.lol"];
 
@@ -118,6 +119,8 @@ export interface Nip17BusHandle {
     toPubkey: string,
     expression: string,
   ) => Promise<WrappedPublishResult & { expression: string; coerced: boolean }>;
+  /** Gift-wrap and publish a prebuilt kind-1179 canvas pointer rumor (see canvas/canvas-rumor.ts). */
+  sendCanvas: (toPubkey: string, template: CanvasRumorTemplate) => Promise<WrappedPublishResult>;
 }
 
 // ============================================================================
@@ -641,6 +644,23 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
     );
   };
 
+  const sendCanvas = async (
+    toPubkey: string,
+    template: CanvasRumorTemplate,
+  ): Promise<WrappedPublishResult> => {
+    return publishWrappedRumor(
+      pool,
+      sk,
+      normalizePubkey(toPubkey),
+      template,
+      relays,
+      trustedRelays,
+      discoveryRelaysOption,
+      rumorCache,
+      onError,
+    );
+  };
+
   return {
     close: () => {
       closed = true;
@@ -654,6 +674,7 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
     sendDm,
     sendReaction,
     sendExpression,
+    sendCanvas,
   };
 }
 

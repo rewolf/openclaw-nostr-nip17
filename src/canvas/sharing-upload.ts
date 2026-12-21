@@ -80,7 +80,7 @@ export async function uploadCanvasBundle(params: SharingUploadParams): Promise<S
   }
 
   const form = new FormData();
-  form.append("files", new Blob([params.bytes], { type: "text/javascript" }), params.fileName);
+  form.append("files", new Blob([Uint8Array.from(params.bytes)], { type: "text/javascript" }), params.fileName);
   form.append("userId", params.userId);
   form.append("visibility", "private");
   form.append("expirationValue", String(params.ttlMinutes));

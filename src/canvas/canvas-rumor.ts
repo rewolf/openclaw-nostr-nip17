@@ -60,6 +60,27 @@ function requireHttpUrl(value: string): string {
   return trimmed;
 }
 
+/** Trim and validate the display title (also used up front so bad input never costs an upload). */
+export function normalizeCanvasTitle(value: unknown): string {
+  const title = typeof value === "string" ? value.trim() : "";
+  if (!title) {
+    throw new Error("Canvas title is required");
+  }
+  if (title.length > MAX_CANVAS_TITLE_LENGTH) {
+    throw new Error(`Canvas title must be at most ${MAX_CANVAS_TITLE_LENGTH} characters`);
+  }
+  return title;
+}
+
+/** Trim and validate the optional plain-text summary (rumor `content`). */
+export function normalizeCanvasSummary(value: unknown): string {
+  const summary = typeof value === "string" ? value.trim() : "";
+  if (summary.length > MAX_CANVAS_SUMMARY_LENGTH) {
+    throw new Error(`Canvas summary must be at most ${MAX_CANVAS_SUMMARY_LENGTH} characters`);
+  }
+  return summary;
+}
+
 /**
  * Build inner kind-1179 rumor fields for gift-wrap publish.
  * `created_at` is wall-clock seconds so chat LWW can trust it (outer wraps stay randomized).
@@ -67,17 +88,8 @@ function requireHttpUrl(value: string): string {
 export function buildCanvasRumorTemplate(params: CanvasRumorParams): CanvasRumorTemplate {
   const recipient = normalizePubkey(params.recipientPubkey);
   const canvasId = normalizeCanvasId(params.canvasId);
-  const title = params.title?.trim();
-  if (!title) {
-    throw new Error("Canvas title is required");
-  }
-  if (title.length > MAX_CANVAS_TITLE_LENGTH) {
-    throw new Error(`Canvas title must be at most ${MAX_CANVAS_TITLE_LENGTH} characters`);
-  }
-  const summary = params.summary?.trim() ?? "";
-  if (summary.length > MAX_CANVAS_SUMMARY_LENGTH) {
-    throw new Error(`Canvas summary must be at most ${MAX_CANVAS_SUMMARY_LENGTH} characters`);
-  }
+  const title = normalizeCanvasTitle(params.title);
+  const summary = normalizeCanvasSummary(params.summary);
 
   const tags: string[][] = [
     ["p", recipient],

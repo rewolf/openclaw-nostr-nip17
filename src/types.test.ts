@@ -104,4 +104,28 @@ describe("resolveNip17Account reactionToggle", () => {
       inheritFromParent: true,
     });
   });
+  it("merges account canvas config over base and lets the account replace recipientUsers", () => {
+    const account = resolveNip17Account({
+      cfg: makeCfg({
+        canvas: {
+          sharingBaseUrl: "https://sharing.fambox",
+          sharingToken: "base-token",
+          recipientUsers: { a: "one" },
+        },
+        accounts: {
+          "second-agent": {
+            privateKey: TEST_PRIVATE_KEY,
+            canvas: { sharingToken: "agent-token", recipientUsers: { b: "two" } },
+          },
+        },
+      }),
+      accountId: "second-agent",
+    });
+
+    expect(account.config.canvas).toEqual({
+      sharingBaseUrl: "https://sharing.fambox",
+      sharingToken: "agent-token",
+      recipientUsers: { b: "two" },
+    });
+  });
 });
