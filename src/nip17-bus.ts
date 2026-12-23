@@ -44,6 +44,10 @@ import {
 } from "./inbound-parent-context.js";
 import { retryRelayPublishes } from "./publish-retry.js";
 import { buildExpressionRumorTemplate } from "./expression-rumor.js";
+import {
+  extractExpressionDirectives,
+  isKnownExpression,
+} from "./expression-directive.js";
 import type { CanvasRumorTemplate } from "./canvas/canvas-rumor.js";
 
 export const DEFAULT_RELAYS = ["wss://relay.damus.io", "wss://nos.lol"];
@@ -598,11 +602,45 @@ export async function startNip17Bus(options: Nip17BusOptions): Promise<Nip17BusH
     text: string,
     options?: Nip17SendDmOptions,
   ): Promise<void> => {
+    // Catch-all for the `[[expression:<mood>]]` reply directive: whatever path
+    // produced this DM (deliver handler, outbound adapter, message tool), the
+    // marker is stripped and the mood published to the same recipient. The
+    // deliver handler already strips, so a clean text is a no-op here.
+    let cleanText = text;
+    if (typeof text === "string" && text.includes("[[")) {
+      const extracted = extractExpressionDirectives(text);
+      if (extracted.expression !== undefined) {
+        cleanText = extracted.text;
+        if (isKnownExpression(extracted.expression)) {
+          try {
+            await sendNip17Expression(
+              pool,
+              sk,
+              toPubkey,
+              extracted.expression,
+              relays,
+              trustedRelays,
+              discoveryRelaysOption,
+              rumorCache,
+              onError,
+            );
+          } catch (err) {
+            onError?.(toError(err), "expression directive publish");
+          }
+        } else {
+          onError?.(
+            new Error(`expression directive ignored (unknown mood "${extracted.expression}")`),
+            "expression directive",
+          );
+        }
+      }
+    }
+
     await sendNip17Dm(
       pool,
       sk,
       toPubkey,
-      text,
+      cleanText,
       relays,
       trustedRelays,
       discoveryRelaysOption,
