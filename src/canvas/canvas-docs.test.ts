@@ -47,6 +47,15 @@ describe("canvas docs stay in sync with the SDK declaration", () => {
     expect(skill).toContain("reference path");
   });
 
+  it("the skill links its bundled theme reference", () => {
+    const skill = read("skills/publish-canvas/SKILL.md");
+    expect(skill).toContain("THEMES.md");
+    const themes = read("skills/publish-canvas/THEMES.md");
+    for (const id of ["miami-daylight", "pastel-terminal", "pastel-lab", "tron-grid", "cyber-blueprint"]) {
+      expect(themes).toContain(`id: "${id}"`);
+    }
+  });
+
   it("the skill ships in the package and is self-contained", () => {
     const pkg = JSON.parse(read("package.json")) as { files: string[] };
     expect(pkg.files).toContain("skills/**");

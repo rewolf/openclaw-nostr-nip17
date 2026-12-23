@@ -18,9 +18,11 @@ The `publish-canvas` skill teaches the agent the SDK, the `publish_canvas` argum
 
 ```bash
 mkdir -p ~/.openclaw/workspace/skills/publish-canvas
-cp /path/to/nostr-nip17/skills/publish-canvas/SKILL.md \
+cp /path/to/nostr-nip17/skills/publish-canvas/*.md \
   ~/.openclaw/workspace/skills/publish-canvas/
 ```
+
+Copy the whole directory: `THEMES.md` (the approved palettes and `ThemeSpec`/`TonePalette` definitions) lives next to `SKILL.md`, and the skill links to it.
 
 `/path/to/nostr-nip17` is the repo checkout, or the installed package directory (the one containing `openclaw.plugin.json`).
 
