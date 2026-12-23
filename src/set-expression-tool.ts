@@ -149,7 +149,8 @@ export function registerSetExpressionTool(api: OpenClawPluginApi): void {
       optional: true,
       promptGuidance:
         "Call set_expression with a closed mood string when your emotional state changes. " +
-        "This updates the peer Face panel; it does not send a chat bubble.",
+        "This updates the peer Face panel; it does not send a chat bubble. " +
+        "Preferred shortcut for normal replies: append `[[expression:<mood>]]` on its own line — the channel strips it and publishes the mood, so no extra tool call is needed.",
     },
   );
 }

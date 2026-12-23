@@ -353,3 +353,145 @@ describe("createDeliveryFailureNotifier", () => {
     expect(replyFn).toHaveBeenCalledOnce();
   });
 });
+
+describe("createNostrDeliverHandler expression directive", () => {
+  const senderPubkey =
+    "7b484f7b96960deffc0a42961cf1de90a43268d67accce9ec50a04e6b0092593";
+  const accountId = "default";
+
+  it("strips the directive and publishes the mood", async () => {
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const publishExpression = vi.fn().mockResolvedValue({ rumorId: "r1" });
+
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      accountId,
+      senderPubkey,
+      publishExpression,
+    });
+
+    await deliver(
+      { text: "Done — recorded it.\n\n[[expression:happy]]" },
+      { kind: "final" },
+    );
+
+    expect(publishExpression).toHaveBeenCalledOnce();
+    expect(publishExpression).toHaveBeenCalledWith("happy");
+    expect(replyFn).toHaveBeenCalledWith("Done — recorded it.", {});
+  });
+
+  it("still sends the reply when publishing the mood fails", async () => {
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const log = {
+      info: vi.fn(),
+      error: vi.fn(),
+    };
+    const publishExpression = vi.fn().mockRejectedValue(new Error("relay down"));
+
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      log,
+      accountId,
+      senderPubkey,
+      publishExpression,
+    });
+
+    await deliver({ text: "Result.\n[[expression:focused]]" }, { kind: "final" });
+
+    expect(replyFn).toHaveBeenCalledWith("Result.", {});
+    expect(log.error).toHaveBeenCalledOnce();
+  });
+
+  it("drops an unknown mood value and sends the cleaned reply", async () => {
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const log = {
+      info: vi.fn(),
+      error: vi.fn(),
+    };
+    const publishExpression = vi.fn();
+
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      log,
+      accountId,
+      senderPubkey,
+      publishExpression,
+    });
+
+    await deliver({ text: "hmm\n[[expression:excited]]" }, { kind: "final" });
+
+    expect(publishExpression).not.toHaveBeenCalled();
+    expect(replyFn).toHaveBeenCalledWith("hmm", {});
+    expect(String(log.info.mock.calls[0][0])).toMatch(/ignored/i);
+  });
+
+  it("publishes just the expression and skips the DM when the directive is all there is", async () => {
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const publishExpression = vi.fn().mockResolvedValue(undefined);
+
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      accountId,
+      senderPubkey,
+      publishExpression,
+    });
+
+    await deliver({ text: "[[expression:sleepy]]" }, { kind: "final" });
+
+    expect(publishExpression).toHaveBeenCalledWith("sleepy");
+    expect(replyFn).not.toHaveBeenCalled();
+  });
+
+  it("publishes a mood carried by a visible reply, not by a silent one", async () => {
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const publishExpression = vi.fn();
+
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      accountId,
+      senderPubkey,
+      publishExpression,
+    });
+
+    await deliver({ text: `${SILENT_REPLY_TOKEN} [[expression:happy]]` }, { kind: "final" });
+
+    expect(publishExpression).not.toHaveBeenCalled();
+    expect(replyFn).not.toHaveBeenCalled();
+  });
+
+  it("treats a reply that is only the directive as expression-only", async () => {
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const publishExpression = vi.fn().mockResolvedValue(undefined);
+
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      accountId,
+      senderPubkey,
+      publishExpression,
+    });
+
+    await deliver({ text: "[[expression:happy]]" }, { kind: "final" });
+
+    expect(publishExpression).toHaveBeenCalledWith("happy");
+    expect(replyFn).not.toHaveBeenCalled();
+  });
+
+  it("ignores directives in mid-turn blocks (they are not sent)", async () => {
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const publishExpression = vi.fn();
+
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      accountId,
+      senderPubkey,
+      publishExpression,
+    });
+
+    await deliver({ text: "Checking… [[expression:thinking]]" }, { kind: "block" });
+    await deliver({ text: "All set. [[expression:happy]]" }, { kind: "final" });
+
+    expect(publishExpression).toHaveBeenCalledOnce();
+    expect(publishExpression).toHaveBeenCalledWith("happy");
+    expect(replyFn).toHaveBeenCalledWith("All set.", {});
+  });
+});

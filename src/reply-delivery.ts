@@ -3,6 +3,10 @@ import {
   buildOutboundKind14ImetaAttachments,
   normalizeOutboundReplyMedia,
 } from "./outbound-media.js";
+import {
+  extractExpressionDirectives,
+  isKnownExpression,
+} from "./expression-directive.js";
 
 export function toError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err));
@@ -140,6 +144,11 @@ export function createNostrDeliverHandler(params: {
   senderPubkey: string;
   localMediaGuidance?: string;
   onDeliveryError?: (error: Error, info: { kind: ReplyLifecycleKind }) => void;
+  /**
+   * Publish a mood extracted from a reply (the `[[expression:x]]` directive).
+   * Best-effort: a rejection is logged and never blocks the DM.
+   */
+  publishExpression?: (expression: string) => Promise<unknown>;
 }): NostrDeliverHandler {
   const held: NormalizedDeliverChunk[] = [];
   let sentVisibleReply = false;
@@ -190,6 +199,27 @@ export function createNostrDeliverHandler(params: {
     await send(merged, "held-blocks");
   };
 
+  /**
+   * Publish a mood pulled from a reply directive. Unknown vocabulary values
+   * are dropped (the publish boundary would coerce them to `neutral` anyway).
+   */
+  const publishExpressionDirective = async (expression: string): Promise<void> => {
+    if (!params.publishExpression) return;
+    if (!isKnownExpression(expression)) {
+      params.log?.info?.(
+        `[${params.accountId}] expression directive ignored (unknown mood "${expression}")`,
+      );
+      return;
+    }
+    try {
+      await params.publishExpression(expression);
+    } catch (err) {
+      params.log?.error?.(
+        `[${params.accountId}] expression directive publish failed: ${toError(err).message}`,
+      );
+    }
+  };
+
   const deliver: NostrDeliverHandler = async (payload, info) => {
     if (info.kind === "tool") {
       params.log?.info?.(
@@ -208,7 +238,33 @@ export function createNostrDeliverHandler(params: {
 
     if (!isSilentDeliverChunk(normalized)) {
       held.length = 0;
-      await send(normalized, "final");
+
+      // A directive (`[[expression:x]]`) annotates a reply; it is never a
+      // message on its own. Work out what the turn says once the directive
+      // is taken out, then publish the mood and deliver what remains.
+      const extracted = extractExpressionDirectives(normalized.text);
+      const bodyText = extracted.text;
+      const hasMedia = normalized.mediaUrls.length > 0;
+      const bodyIsSilent = !hasMedia && isSilentDeliverText(bodyText);
+
+      // NO_REPLY (with or without a directive) stays silent: no mood, no DM.
+      if (bodyIsSilent && bodyText.trim() === SILENT_REPLY_TOKEN) {
+        await flushHeldBlocks();
+        return;
+      }
+
+      if (extracted.expression !== undefined) {
+        await publishExpressionDirective(extracted.expression);
+      }
+
+      // An empty body that carried only the directive publishes the mood and
+      // sends no DM. An empty body with no directive was already silent.
+      if (bodyIsSilent) {
+        await flushHeldBlocks();
+        return;
+      }
+
+      await send({ ...normalized, text: bodyText }, "final");
       return;
     }
 

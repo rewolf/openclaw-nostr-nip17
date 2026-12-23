@@ -353,6 +353,10 @@ export const nip17Plugin: ChannelPlugin<ResolvedNip17Account> = {
             accountId: account.accountId,
             senderPubkey,
             localMediaGuidance: account.config.outboundMedia?.localMediaGuidance,
+            // A reply may carry `[[expression:<mood>]]`; the plugin strips it
+            // and publishes the kind-1178 mood rumor to this same peer.
+            publishExpression: (expression) =>
+              bus.sendExpression(senderPubkey, expression),
           });
 
           // Dispatch reply through the full pipeline.

@@ -21,9 +21,33 @@ Household chat contract (Face panel ingest): Library `software/fambox/apps/nostr
 
 Unknown / empty / non-string values **coerce to `neutral`** at the tool boundary. Published content never invents free-text mood.
 
-## `set_expression` tool
+## Two ways to publish a mood
 
-Registered by this plugin (optional tool). Arguments:
+### 1. Reply directive (preferred for normal turns)
+
+Append a marker line to your reply:
+
+```
+[[expression:happy]]
+```
+
+The channel strips the marker before sending the DM and publishes the kind-1178
+rumor as a side effect. No extra tool call, no extra round-trip of latency.
+Rules:
+
+- Only visible replies publish: a `NO_REPLY` turn stays silent and publishes
+  nothing, even if it carries a directive.
+- A reply that is only the directive publishes the mood and sends no DM.
+- Unknown values are dropped with an info log (they are not published).
+- If publishing fails, the reply still goes out; the failure is logged.
+- Multiple directives in one reply collapse to the last one.
+
+The directive path needs no tool allowlist: the channel owns the delivery path.
+
+### 2. `set_expression` tool (explicit / out-of-band)
+
+Use for a mood change that should not ride on a reply, or when outbound text is
+absent. Registered by this plugin (optional tool). Arguments:
 
 | Arg | Required | Meaning |
 |-----|----------|---------|
@@ -54,6 +78,11 @@ Registered by this plugin (optional tool). Arguments:
 The tool imports `typebox` at runtime, so it is a pinned `dependencies` entry matching the OpenClaw host version. Rebuild (`npm run build`) and restart the gateway after changes.
 
 Pair the tool with a workspace skill that tells the agent when to change mood (see the closed vocabulary above); the plugin's `promptGuidance` only covers the mechanics.
+
+The channel also injects a one-line directive hint into the agent's
+`messageToolHints` for every Nostr turn (see `EXPRESSION_DIRECTIVE_HINT` in
+`src/agent-prompt.ts`), so a model that never sees the tool still knows the
+marker exists.
 
 ## Logging
 
