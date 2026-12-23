@@ -196,7 +196,15 @@ export function createNostrDeliverHandler(params: {
     }
     const merged = mergeHeldDeliverChunks(held);
     held.length = 0;
-    await send(merged, "held-blocks");
+
+    // Held blocks can carry a directive too (a reply streamed as a block and
+    // then ended without a visible final). Strip and publish the same way the
+    // final path does, so the marker never reaches the DM.
+    const extracted = extractExpressionDirectives(merged.text);
+    if (extracted.expression !== undefined) {
+      await publishExpressionDirective(extracted.expression);
+    }
+    await send({ ...merged, text: extracted.text }, "held-blocks");
   };
 
   /**

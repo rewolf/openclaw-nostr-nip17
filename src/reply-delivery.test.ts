@@ -476,6 +476,24 @@ describe("createNostrDeliverHandler expression directive", () => {
     expect(replyFn).not.toHaveBeenCalled();
   });
 
+  it("strips a directive that arrives via held blocks flush", async () => {
+    const replyFn = vi.fn().mockResolvedValue(undefined);
+    const publishExpression = vi.fn().mockResolvedValue(undefined);
+
+    const deliver = createNostrDeliverHandler({
+      replyFn,
+      accountId,
+      senderPubkey,
+      publishExpression,
+    });
+
+    await deliver({ text: "All done here.\n\n[[expression:happy]]" }, { kind: "block" });
+    await deliver.flushHeldBlocks();
+
+    expect(publishExpression).toHaveBeenCalledWith("happy");
+    expect(replyFn).toHaveBeenCalledWith("All done here.", {});
+  });
+
   it("ignores directives in mid-turn blocks (they are not sent)", async () => {
     const replyFn = vi.fn().mockResolvedValue(undefined);
     const publishExpression = vi.fn();
